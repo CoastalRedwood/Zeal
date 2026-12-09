@@ -68,6 +68,7 @@ void RaidBars::Clean() {
   next_update_game_time_ms = 0;
   bitmap_font.reset();  // Releases all DX and other resources.
   visible_list.clear();
+  visible_names.clear();
   for (auto &class_group : raid_classes) class_group.clear();  // Drop all entity references.
   removed_members.clear();
   manage.Clean();
@@ -568,12 +569,42 @@ bool RaidBars::HandleLMouseUp(short x, short y) {
   if (index < 0) return false;
 
   auto entity = visible_list[index];
-  if (entity == nullptr) return false;
+  if (entity == nullptr) {
+    // No live player (dead or out of zone). Like the group window and /target, fall back
+    // to the nearest corpse of that player so it can be rezzed.
+    const std::string &name = (index < static_cast<int>(visible_names.size())) ? visible_names[index] : std::string();
+    if (name.empty()) return false;  // Group label or empty slot.
+    auto corpse = FindNearestCorpse(name);
+    if (corpse)
+      Zeal::Game::set_target(corpse);
+    else
+      Zeal::Game::print_chat("No corpse of %s found in this zone.", name.c_str());
+    return true;
+  }
 
   // Quarm now allows targeting of any raid member across the zone. So just go ahead
   // and directly set the target instead of using do_target(entity->Name) with checks.
   Zeal::Game::set_target(entity);
   return true;
+}
+
+Zeal::GameStructures::Entity *RaidBars::FindNearestCorpse(const std::string &name) {
+  auto self = Zeal::Game::get_self();
+  if (!self || name.empty()) return nullptr;
+
+  // Corpses are named like "Name's_corpse0"; strip_name() reduces that to "Name".
+  Zeal::GameStructures::Entity *nearest = nullptr;
+  double nearest_dist = 0;
+  for (auto ent = Zeal::Game::get_entity_list(); ent != nullptr; ent = ent->Next) {
+    if (ent->Type != Zeal::GameEnums::EntityTypes::PlayerCorpse) continue;
+    if (_stricmp(Zeal::Game::strip_name(ent->Name), name.c_str()) != 0) continue;
+    double dist = ent->Position.Dist2D(self->Position);
+    if (!nearest || dist < nearest_dist) {
+      nearest = ent;
+      nearest_dist = dist;
+    }
+  }
+  return nearest;
 }
 
 void RaidBars::CallbackRender() {
@@ -619,6 +650,7 @@ void RaidBars::CallbackRender() {
   }
 
   visible_list.clear();
+  visible_names.clear();
   visible_group_index.fill(-1);  // Reset all group indexes to -1 (not visible) before repopulating.
   if (setting_group_sort.get())
     QueueByGroup(x_min, y_min, x_max, y_max);
@@ -658,6 +690,7 @@ void RaidBars::QueueByClass(const float x_min, const float y_min, const float x_
       std::string full_text = member.name + healthbar;
 
       visible_list.push_back(entity);
+      visible_names.push_back(member.name);
       bitmap_font->set_hp_percent(hp_percent);
       DWORD color = entity ? member.color : out_of_zone_color;
       bitmap_font->queue_string(full_text.c_str(), Vec3(x, y, 0), false, color);
@@ -708,6 +741,7 @@ void RaidBars::QueueByGroup(const float x_min, const float y_min, const float x_
     float y_offset = grid_height - bitmap_font->get_line_spacing() - 2;  // Add some padding for the label.
     visible_group_index[i] = static_cast<int>(visible_list.size());      // Record label index before pushing.
     visible_list.push_back(nullptr);
+    visible_names.push_back("");
     bitmap_font->queue_string(group_label.c_str(), Vec3(x, y + y_offset, 0), false,
                               D3DCOLOR_XRGB(0xff, 0xff, 0xff));  // White label
     y += grid_height;
@@ -725,6 +759,7 @@ void RaidBars::QueueByGroup(const float x_min, const float y_min, const float x_
       const char healthbar[4] = {'\n', BitmapFontBase::kStatsBarBackground, BitmapFontBase::kHealthBarValue, 0};
       std::string full_text = member->name + healthbar;
       visible_list.push_back(entity);
+      visible_names.push_back(member->name);
       bitmap_font->set_hp_percent(hp_percent);
       DWORD color = entity ? member->color : out_of_zone_color;
       bitmap_font->queue_string(full_text.c_str(), Vec3(x, y, 0), false, color);
@@ -740,6 +775,7 @@ void RaidBars::QueueByGroup(const float x_min, const float y_min, const float x_
       }
       if (x + grid_width > x_max) return;  // Bail out if list grows off-screen.
       visible_list.push_back(nullptr);
+      visible_names.push_back("");
       bitmap_font->queue_string("Empty", Vec3(x, y, 0), false, empty_color);
       y += grid_height;
     }

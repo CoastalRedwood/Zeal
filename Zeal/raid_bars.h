@@ -87,6 +87,9 @@ class RaidBars {
   // Returns the visible_list index for screen coordinates, or -1 if out of bounds.
   int CalcClickIndex(short x, short y) const;
 
+  // Returns the nearest corpse in the zone belonging to the named player, or nullptr if none.
+  static Zeal::GameStructures::Entity *FindNearestCorpse(const std::string &name);
+
   DWORD next_update_game_time_ms = 0;
   bool raid_update_dirty = false;  // Set true by OP_RaidUpdate packet to skip the 1s delay.
   std::unique_ptr<BitmapFont> bitmap_font = nullptr;
@@ -100,6 +103,7 @@ class RaidBars {
   std::array<bool, kNumClasses> class_never;                      // Boolean flag to show never for class types.
   std::array<bool, kNumClasses> class_filter;                     // Boolean flag to filter class types by threshold.
   std::vector<Zeal::GameStructures::Entity *> visible_list;       // List of visible names (for clicking).
+  std::vector<std::string> visible_names;                         // Member names parallel to visible_list ("" = none).
   std::vector<RaidMember> removed_members;                        // List of former members (left the raid).
 
   // Maps group slot (12 groups plus ungrouped) to its visible list label index.
