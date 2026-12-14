@@ -155,7 +155,8 @@ int RaidBarsManage::FindFirstEmptyGroup() const {
 std::string RaidBarsManage::GetRaidMemberNameAtIndex(int index) const {
   if (index < 0 || index >= static_cast<int>(bars.visible_list.size())) return {};
 
-  auto entity = bars.visible_list[index];
+  auto member = bars.visible_list[index];
+  auto entity = member ? member->entity : nullptr;
   if (entity)
     return entity->Name;  // If it's a valid entity, return the name directly from it
   

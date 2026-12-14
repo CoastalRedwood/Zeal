@@ -102,8 +102,7 @@ class RaidBars {
   std::array<bool, kNumClasses> class_always;                     // Boolean flag to show always for class types.
   std::array<bool, kNumClasses> class_never;                      // Boolean flag to show never for class types.
   std::array<bool, kNumClasses> class_filter;                     // Boolean flag to filter class types by threshold.
-  std::vector<Zeal::GameStructures::Entity *> visible_list;       // List of visible names (for clicking).
-  std::vector<std::string> visible_names;                         // Member names parallel to visible_list ("" = none).
+  std::vector<const RaidMember *> visible_list;                   // Visible slots (for clicking), nullptr = no member.
   std::vector<RaidMember> removed_members;                        // List of former members (left the raid).
 
   // Maps group slot (12 groups plus ungrouped) to its visible list label index.
