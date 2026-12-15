@@ -422,6 +422,12 @@ ___
   - **Example:** `/raidmove 1` Moves targeted player to group 1.
   - **Description:** Executes #raidmove command on the targeted player.
 
+- `/raidmoves`
+  - **Arguments:** `<name> <group 0-12 or lead>` (repeatable), `stop`
+  - **Example:** `/raidmoves Bob 1 Sue 0 Joe lead` Moves Bob to group 1, ungroups Sue and promotes Joe.
+  - **Example:** `/raidmoves stop` Drops any commands not yet sent.
+  - **Description:** Queues a #raidmove or #raidpromote command for each name pair and sends them one per second.
+
 - `/raidpromote`
   - **Aliases:** `/rp`
   - **Description:** Executes #raidpromote command on the targeted player.
