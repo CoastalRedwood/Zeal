@@ -54,10 +54,6 @@ RaidBars::RaidBars(ZealService *zeal) {
         for (auto &class_group : raid_classes)
           for (auto &member : class_group)
             if (member.entity == entity) member.entity = nullptr;
-
-        // Also clean the visible list.  Sweep through all of it to be safe.
-        for (auto &list_entity : visible_list)
-          if (list_entity == entity) list_entity = nullptr;
       },
       callback_type::EntityDespawn);
 }
@@ -471,6 +467,7 @@ void RaidBars::DumpClassSettings() const {
 // Populates raid_classes with all raid members.
 void RaidBars::UpdateRaidMembers() {
   // For now do a full clear and reload every time.
+  visible_list.clear();                                        // Holds pointers into raid_classes, so drop those first.
   for (auto &class_group : raid_classes) class_group.clear();  // Drop all entity references.
 
   Zeal::GameStructures::RaidInfo *raid_info = Zeal::Game::RaidInfo;
@@ -567,13 +564,44 @@ bool RaidBars::HandleLMouseUp(short x, short y) {
   int index = CalcClickIndex(x, y);
   if (index < 0) return false;
 
-  auto entity = visible_list[index];
-  if (entity == nullptr) return false;
+  const RaidMember *member = visible_list[index];
+  if (!member) return false;  // Group label or empty slot.
+
+  auto entity = member->entity;
+  if (entity == nullptr) {
+    // No live player (dead or out of zone). Like the group window and /target, fall back
+    // to the nearest corpse of that player so it can be rezzed.
+    auto corpse = FindNearestCorpse(member->name);
+    if (corpse)
+      Zeal::Game::set_target(corpse);
+    else
+      Zeal::Game::print_chat("No corpse of %s found in this zone.", member->name.c_str());
+    return true;
+  }
 
   // Quarm now allows targeting of any raid member across the zone. So just go ahead
   // and directly set the target instead of using do_target(entity->Name) with checks.
   Zeal::Game::set_target(entity);
   return true;
+}
+
+Zeal::GameStructures::Entity *RaidBars::FindNearestCorpse(const std::string &name) {
+  auto self = Zeal::Game::get_self();
+  if (!self || name.empty()) return nullptr;
+
+  // Corpses are named like "Name's_corpse0"; strip_name() reduces that to "Name".
+  Zeal::GameStructures::Entity *nearest = nullptr;
+  double nearest_dist = 0;
+  for (auto ent = Zeal::Game::get_entity_list(); ent != nullptr; ent = ent->Next) {
+    if (ent->Type != Zeal::GameEnums::EntityTypes::PlayerCorpse) continue;
+    if (_stricmp(Zeal::Game::strip_name(ent->Name), name.c_str()) != 0) continue;
+    double dist = ent->Position.Dist2D(self->Position);
+    if (!nearest || dist < nearest_dist) {
+      nearest = ent;
+      nearest_dist = dist;
+    }
+  }
+  return nearest;
 }
 
 void RaidBars::CallbackRender() {
@@ -657,7 +685,7 @@ void RaidBars::QueueByClass(const float x_min, const float y_min, const float x_
       const char healthbar[4] = {'\n', BitmapFontBase::kStatsBarBackground, BitmapFontBase::kHealthBarValue, 0};
       std::string full_text = member.name + healthbar;
 
-      visible_list.push_back(entity);
+      visible_list.push_back(&member);
       bitmap_font->set_hp_percent(hp_percent);
       DWORD color = entity ? member.color : out_of_zone_color;
       bitmap_font->queue_string(full_text.c_str(), Vec3(x, y, 0), false, color);
@@ -724,7 +752,7 @@ void RaidBars::QueueByGroup(const float x_min, const float y_min, const float x_
           (entity && entity->HpCurrent > 0 && entity->HpMax > 0) ? (entity->HpCurrent * 100) / entity->HpMax : 0;
       const char healthbar[4] = {'\n', BitmapFontBase::kStatsBarBackground, BitmapFontBase::kHealthBarValue, 0};
       std::string full_text = member->name + healthbar;
-      visible_list.push_back(entity);
+      visible_list.push_back(member);
       bitmap_font->set_hp_percent(hp_percent);
       DWORD color = entity ? member->color : out_of_zone_color;
       bitmap_font->queue_string(full_text.c_str(), Vec3(x, y, 0), false, color);
