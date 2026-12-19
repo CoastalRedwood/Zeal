@@ -12,7 +12,9 @@
 #include "game_addresses.h"
 #include "game_functions.h"
 #include "hook_wrapper.h"
+#include "labels.h"
 #include "string_util.h"
+#include "spell_focus_preview.h"
 #include "ui_skin.h"
 #include "zeal.h"
 #undef max
@@ -586,6 +588,160 @@ static void append_item_effect_info(Zeal::GameUI::ItemDisplayWnd *wnd, Zeal::Gam
   return;
 }
 
+namespace FocusPreview = Zeal::SpellFocusPreview;
+
+static FocusPreview::Spell ReadPreviewSpell(const Zeal::GameStructures::SPELL &spell) {
+  FocusPreview::Spell result;
+  result.id = spell.ID;
+  result.resist = spell.Resist;
+  result.target = spell.TargetType;
+  result.type = spell.SpellType;
+  result.cast_ms = spell.CastTime;
+  result.has_duration = spell.DurationValue1 != 0;
+  result.bard_song = spell.IsBardSong();
+  if (spell.Name) {
+    std::string_view name(spell.Name);
+    result.special_summon = name == "Manifest Elements" || name == "Call of the Hero";
+  }
+  for (int i = 0; i < FocusPreview::kEffects; ++i) {
+    result.effect[i] = spell.Attrib[i];
+    result.base[i] = spell.Base[i];
+    int formula = spell.Calc[i];
+    if (formula == 107 || formula == 108 || formula == 120 || formula == 122) result.splurt = true;
+  }
+  return result;
+}
+
+static FocusPreview::Selections ReadGearFocus(Zeal::GameStructures::GAMECHARINFO *character,
+                                               const FocusPreview::Spell &spell) {
+  FocusPreview::Selections selections{};
+  auto *spells = Zeal::Game::get_spell_mgr();
+  if (!character || !spells) return selections;
+  for (int i = 0; i < GAME_NUM_INVENTORY_SLOTS; ++i) {
+    if (i == Zeal::GameEnums::EquipSlot::Ammo) continue;
+    auto *item = character->InventoryItem[i];
+    if (!item || item->Type != 0) continue;
+    int id = item->Common.FocusSpellId;
+    if (id <= 0 || id >= GAME_NUM_SPELLS || !spells->Spells[id]) continue;
+    const auto focus = ReadPreviewSpell(*spells->Spells[id]);
+    FocusPreview::consider(selections, spell, focus);
+  }
+  return selections;
+}
+
+// AA client IDs are eqmacid, not server skill_id. Verified against the
+// Project Quarm 2026-10-25 database altadv_vars and aa_effects tables.
+static FocusPreview::Modifiers ReadSpellModifiers(Zeal::GameStructures::GAMECHARINFO *character,
+                                                 const Zeal::GameStructures::SPELL &source,
+                                                 const FocusPreview::Spell &spell) {
+  FocusPreview::Modifiers m;
+  m.gear = ReadGearFocus(character, spell);
+  using namespace Zeal::GameEnums;
+  int skill = -1;
+  switch (source.Skill) {
+    case SkillAbjuration: skill = SkillSpecializeAbjure; break;
+    case SkillAlteration: skill = SkillSpecializeAlteration; break;
+    case SkillConjuration: skill = SkillSpecializeConjuration; break;
+    case SkillDivination: skill = SkillSpecializeDivination; break;
+    case SkillEvocation: skill = SkillSpecializeEvocation; break;
+  }
+  if (skill >= 0 && skill < GAME_NUM_SKILLS && character->Skills[skill] <= 252)
+    m.spec = character->Skills[skill];
+  m.caster_class = character->Class;
+  m.caster_level = character->Level;
+  m.mastery = character->GetAbility(20);
+  m.deftness = character->GetAbility(27);
+  m.quick_evac = character->GetAbility(42);
+  m.quick_damage = character->GetAbility(44);
+  m.quick_buff = character->GetAbility(48);
+  m.quick_summon = character->GetAbility(223);
+  m.fury = character->GetAbility(23);
+  m.reinforcement = character->GetAbility(21);
+  m.reinforcement_mastery = character->GetAbility(113);
+  m.healing_adept = character->GetAbility(18);
+  m.advanced_healing_adept = character->GetAbility(146);
+  m.fury_mastery = character->GetAbility(114);
+  m.fury_magic = character->GetAbility(215);
+  m.fury_magic_mastery = character->GetAbility(216);
+  m.healing_gift = character->GetAbility(19);
+  m.advanced_healing_gift = character->GetAbility(147);
+  if (m.caster_class == ClassTypes::Wizard) {
+    auto *labels = ZealService::get_instance()->labels_hook.get();
+    std::string value;
+    if (labels) {
+      labels->GetLabel(10, value);
+      m.caster_int = FocusPreview::read_stat(value);
+      value.clear();
+      labels->GetLabel(7, value);
+      m.caster_dex = FocusPreview::read_stat(value);
+    }
+  }
+  auto *spells = Zeal::Game::get_spell_mgr();
+  int count = character->GetMaxBuffs();
+  if (!spells || count < 1 || count > 30) {
+    for (auto &f : m.buffs) f.unresolved = true;
+    return m;
+  }
+  for (int slot = 0; slot < count; ++slot) {
+    auto *buff = character->GetBuff(static_cast<WORD>(slot));
+    if (!buff || !buff->BuffType || buff->SpellId < 1 || buff->SpellId >= GAME_NUM_SPELLS) continue;
+    auto *effect = spells->Spells[buff->SpellId];
+    if (!effect) continue;
+    if (effect->Name && std::string_view(effect->Name) == "Epoch Conviction") m.epoch_conviction = true;
+    FocusPreview::consider_buff(m.buffs, spell, ReadPreviewSpell(*effect));
+  }
+  return m;
+}
+
+static std::string FormatFocusBounds(FocusPreview::Bounds bounds) {
+  if (bounds.low == bounds.high) return std::format("{}", bounds.low);
+  return std::format("{}-{}", bounds.low, bounds.high);
+}
+
+// The adjustment is a caster-side preview. Never display it for existing
+// buffs (which may have been cast by another character), item clicks or procs.
+static void AppendFocusPreview(std::string &line, Zeal::GameStructures::SPELL *spell,
+                               Zeal::GameStructures::GAMECHARINFO *character,
+                               const FocusPreview::Spell &preview, const FocusPreview::Modifiers &focus,
+                               int rgb, bool &shown) {
+  std::string value;
+  const int mana = FocusPreview::specialized_cost(spell->Mana, focus.spec, focus.mastery);
+  const int cast = FocusPreview::combined_cast(preview, focus);
+  const int range = focus.total(FocusPreview::Range);
+  const int duration = FocusPreview::combined_duration(preview, focus);
+  if (line.starts_with("Mana Cost:") && spell->Mana > 0 && !focus.unresolved(FocusPreview::Mana) &&
+      (mana != spell->Mana || focus.total(FocusPreview::Mana) > 0)) {
+    value = FormatFocusBounds(FocusPreview::combined_mana(spell->Mana, focus));
+  } else if (line.starts_with("Cast Time:") && spell->CastTime > 0 && !focus.unresolved(FocusPreview::Haste) && cast != preview.cast_ms) {
+    value = std::format("{:.2f}s", cast / 1000.0);
+  } else if (line.starts_with("Range:") && spell->Range > 0 && range > 0 && !focus.unresolved(FocusPreview::Range) && preview.target != 6) {
+    value = std::format("{:.1f}", FocusPreview::range(spell->Range, range));
+  } else if (line.starts_with("Duration:") && preview.ticks > 0 && duration != preview.ticks && !focus.unresolved(FocusPreview::Duration) &&
+             !FocusPreview::has_effect(preview, 58) &&
+             spell->DurationType > 0 && spell->DurationType < 200 && !preview.splurt) {
+    int ticks = duration;
+    value = std::format("{} ticks ({}h{}m{}s)", ticks, ticks / 600, (ticks % 600) / 10, (ticks % 10) * 6);
+  } else {
+    const int index = FocusPreview::effect_index(line);
+    // Normal CurrentHP only. Percent heals, complete heals, HP once,
+    // splurt damage and HoT healing need separate server rules.
+    if (index >= 0 && spell->Attrib[index] == FocusPreview::kCurrentHP && !preview.splurt) {
+      int hp = spell->CalculateAffectChange(character, static_cast<BYTE>(character->Level), static_cast<BYTE>(index));
+      if (hp < 0 && preview.type == 0 && preview.target != 6 && !focus.unresolved(FocusPreview::Damage) && focus.total(FocusPreview::Damage) > 0) {
+        value = FormatFocusBounds(FocusPreview::combined_power(-hp, FocusPreview::Damage, focus));
+        if (preview.has_duration) value += "/tick";
+      } else if (hp > 0 && preview.type != 0 && !preview.has_duration && !focus.unresolved(FocusPreview::Heal) &&
+                 (focus.total(FocusPreview::Heal) > 0 || FocusPreview::heal_aa(preview, focus) > 0)) {
+        value = FormatFocusBounds(FocusPreview::combined_power(hp, FocusPreview::Heal, focus, FocusPreview::heal_aa(preview, focus)));
+      }
+    }
+  }
+  if (!value.empty()) {
+    line += std::format(" <c \"#{:06X}\">({})</c>", FocusPreview::valid_rgb_or_default(rgb), value);
+    shown = true;
+  }
+}
+
 // If enabled and the info is available, replace all of the text in the spell
 // display box with information from the spell_info.txt file.
 static bool UpdateSetSpellTextEnhanced(Zeal::GameUI::ItemDisplayWnd *wnd, int spell_id, bool buff = false) {
@@ -623,12 +779,64 @@ static bool UpdateSetSpellTextEnhanced(Zeal::GameUI::ItemDisplayWnd *wnd, int sp
   wnd->DisplayText.Set("");  // Replace the SetSpell text entirely with the blob.
 
   auto lines = Zeal::String::split_text(description, "^");
+  auto *display = ZealService::get_instance()->item_displays.get();
+  bool gear_preview = !buff && display->setting_spell_focus_preview.get() &&
+                      char_info->Class >= 1 && char_info->Class <= 15;
+  FocusPreview::Spell preview{};
+  FocusPreview::Modifiers focus{};
+  bool focus_shown = false;
+  if (gear_preview) {
+    preview = ReadPreviewSpell(*spell);
+    preview.level = spell->ClassLevel[char_info->Class];
+    gear_preview = preview.level > 0 && preview.level <= char_info->Level && !preview.bard_song;
+    if (gear_preview) {
+      preview.ticks = spell->CalculateSpellDuration(char_info, static_cast<BYTE>(char_info->Level));
+      focus = ReadSpellModifiers(char_info, *spell, preview);
+    }
+  }
   for (auto &line : lines) {
     if (line.starts_with("Resist:") && !is_detrimental) continue;  // Skip resists if not a detrimental spell.
 
     add_value_at_level(line, spell, level, bardmodifier, buff);
+    if (gear_preview)
+      AppendFocusPreview(line, spell, char_info, preview, focus, display->setting_spell_focus_color.get(), focus_shown);
     line += stml_line_break;
     wnd->DisplayText.Append(line.c_str());
+  }
+  if (gear_preview) {
+    auto kind = FocusPreview::crit_kind(preview);
+    // These special AA attacks have server-specific handling outside this preview.
+    if (spell->Name && (std::string_view(spell->Name) == "Manaburn" ||
+                        std::string_view(spell->Name) == "Lifeburn" ||
+                        std::string_view(spell->Name) == "Improved Harm Touch"))
+      kind = FocusPreview::CritKind::None;
+    if (kind != FocusPreview::CritKind::None) {
+      const auto crit = FocusPreview::critical_chance(kind, focus);
+      const char *name = kind == FocusPreview::CritKind::Direct ? "Total spell critical chance" :
+                         kind == FocusPreview::CritKind::Dot ? "DoT critical chance (per tick)" :
+                         "Direct heal critical chance";
+      const auto rgb = FocusPreview::valid_rgb_or_default(display->setting_spell_focus_color.get());
+      std::string detail = std::format("AA {}%", crit.aa);
+      if (kind == FocusPreview::CritKind::Direct && focus.caster_class == Zeal::GameEnums::ClassTypes::Wizard && focus.caster_level >= 12)
+        detail += crit.innate_known ? std::format(" | Innate {:.2f}% (second roll)", crit.innate) : " | Innate unavailable";
+      wnd->DisplayText.Append(std::format("<BR>{}: <c \"#{:06X}\">{:.2f}%</c>{} ({})<BR>",
+          name, rgb, crit.total, crit.innate_known ? "" : " known", detail).c_str());
+      wnd->DisplayText.Append("<c \"#A0A0A0\">Crit estimate: no gear/buff crit modifiers in verified Oct 25 Quarm data. Special/server effects not included.</c><BR>");
+      focus_shown = true;
+    }
+  }
+  if (gear_preview && focus_shown)
+    wnd->DisplayText.Append("<BR><c \"#A0A0A0\">Estimate: gear, supported AAs, specialization and active focus buffs. Damage/heal ranges exclude crits, resists and target effects.</c><BR>");
+  if (gear_preview) {
+    std::string unresolved;
+    static const char *names[] = {"damage", "healing", "haste", "duration", "range", "mana"};
+    for (int i = 0; i < FocusPreview::Count; ++i) {
+      if (!focus.unresolved(static_cast<FocusPreview::Kind>(i))) continue;
+      if (!unresolved.empty()) unresolved += ", ";
+      unresolved += names[i];
+    }
+    if (!unresolved.empty())
+      wnd->DisplayText.Append(std::format("<c \"#C0C000\">Unverified focus (level decay or unsupported effect): {}.</c><BR>", unresolved));
   }
 
   return true;
@@ -907,6 +1115,37 @@ ItemDisplay::ItemDisplay(ZealService *zeal) {
                                                     setting_show_spell_id.get() ? "on" : "off");
                              return true;
                            });
+  zeal->commands_hook->Add("/spellfocus", {}, "Toggles caster-focused estimates in spell information.",
+      [this](std::vector<std::string> &args) {
+        if (args.size() >= 2 && Zeal::String::compare_insensitive(args[1], "color")) {
+          int rgb = FocusPreview::valid_rgb_or_default(setting_spell_focus_color.get());
+          bool valid = false;
+          if (args.size() == 2) valid = true;
+          else if (args.size() == 3 && Zeal::String::compare_insensitive(args[2], "reset")) {
+            rgb = FocusPreview::kDefaultRgb;
+            valid = true;
+          } else if (args.size() == 3) valid = FocusPreview::parse_hex(args[2], rgb);
+          else if (args.size() == 5) valid = FocusPreview::parse_rgb(args[2], args[3], args[4], rgb);
+          if (!valid) {
+            Zeal::Game::print_chat("Usage: /spellfocus color [R G B | RRGGBB | reset]");
+            return true;
+          }
+          if (args.size() > 2) setting_spell_focus_color.set(rgb);
+          Zeal::Game::print_chat("Spell focus color: #%06X (RGB %d %d %d); reopen spell info.",
+              static_cast<unsigned int>(rgb), (rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255);
+          return true;
+        }
+        if (args.size() == 1) setting_spell_focus_preview.toggle();
+        else if (args.size() == 2 && Zeal::String::compare_insensitive(args[1], "on")) setting_spell_focus_preview.set(true);
+        else if (args.size() == 2 && Zeal::String::compare_insensitive(args[1], "off")) setting_spell_focus_preview.set(false);
+        else {
+          Zeal::Game::print_chat("Usage: /spellfocus [on|off|color]");
+          return true;
+        }
+        Zeal::Game::print_chat("Spell focus preview: %s; reopen spell info.",
+                               setting_spell_focus_preview.get() ? "ON" : "OFF");
+        return true;
+      });
   zeal->callbacks->AddGeneric(
       [this]() {
         if (!windows.empty()) {

@@ -113,6 +113,7 @@
     <ClInclude Include="tooltip.h" />
     <ClInclude Include="ui_bank.h" />
     <ClInclude Include="item_display.h" />
+    <ClInclude Include="spell_focus_preview.h" />
     <ClInclude Include="mouseover_display.h" />
     <ClInclude Include="melody.h" />
     <ClInclude Include="player_movement.h" />
