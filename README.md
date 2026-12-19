@@ -516,6 +516,14 @@ ___
   - **Example:** `/spellset delete buffs`
   - **Description:** allows you to save and load spellsets
 
+- `/spellfocus`
+  - **Arguments:** `on`, `off`, no arguments (toggle), `color [R G B | RRGGBB | reset]`
+  - **Description:** Optional caster-specific estimates in enhanced spell information windows.
+    Includes supported worn and active buff focus, trained AA ranks, specialization and
+    critical chance estimates. Off by default. Requires Enhanced Spell Info; reopen spell
+    information after changing the settings. Estimates are not guaranteed cast outcomes.
+    See [spell focus preview notes](docs/spell-focus-preview.md) for coverage and limitations.
+
 - `/spellid`
   - **Arguments:** `on`, `off` (none toggles)
   - **Description:** Adds a `Spell ID: <id>` line to spell info windows (spell gems, spellbook, buffs) and to

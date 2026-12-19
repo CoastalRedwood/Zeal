@@ -132,6 +132,9 @@
     <ClInclude Include="item_display.h">
       <Filter>Header Files\hooks</Filter>
     </ClInclude>
+    <ClInclude Include="spell_focus_preview.h">
+      <Filter>Header Files\helpers</Filter>
+    </ClInclude>
     <ClInclude Include="spellsets.h">
       <Filter>Header Files\hooks</Filter>
     </ClInclude>
