@@ -62,6 +62,7 @@ class ZealService {
   std::unique_ptr<class Melody> melody = nullptr;
   std::unique_ptr<class Page10Binds> page10_binds = nullptr;
   std::unique_ptr<class AutoFire> autofire = nullptr;
+  std::unique_ptr<class FamiliarDismiss> familiar_dismiss = nullptr;
   std::unique_ptr<class Netstat> netstat = nullptr;
   std::unique_ptr<class Tick> tick = nullptr;
   std::unique_ptr<class BuffTimers> buff_timers = nullptr;

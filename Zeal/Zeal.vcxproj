@@ -69,6 +69,8 @@
     <ClInclude Include="assist.h" />
     <ClInclude Include="assist_target.h" />
     <ClInclude Include="autofire.h" />
+    <ClInclude Include="familiar_dismiss.h" />
+    <ClInclude Include="familiar_dismiss_policy.h" />
     <ClInclude Include="bandolier.h" />
     <ClInclude Include="bitmap_font.h" />
     <ClInclude Include="operator_overloads.h" />
@@ -161,6 +163,7 @@
     <ClCompile Include="assist.cpp" />
     <ClCompile Include="assist_target.cpp" />
     <ClCompile Include="autofire.cpp" />
+    <ClCompile Include="familiar_dismiss.cpp" />
     <ClCompile Include="bandolier.cpp" />
     <ClCompile Include="bitmap_font.cpp" />
     <ClCompile Include="character_select.cpp" />

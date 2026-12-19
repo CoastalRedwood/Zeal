@@ -116,6 +116,15 @@ ___
   - **Description:** Sets exp level threshold to auto-switch to 0% or 100% AA.
   - **Example:** `/autoaaswitch 60.5 60.99`: Sets to 0% AA below 60.5 and to 100% AA above 60.99.
 
+- `/autofamiliar`
+  - **Arguments:** `on`, `off`, `status` (no argument also displays status)
+  - **Description:** Optional per-character wizard familiar dismissal after logging in or zoning.
+    Disabled by default. Requires an active familiar buff and a correctly named NPC familiar
+    owned by the wizard. Sends the normal pet dismissal command once, without removing or
+    recasting the familiar buff. The detection window expires automatically; it is not a
+    continuous pet dismissal feature. Avoid manually summoning a familiar during the short
+    login/zone detection window.
+
 - `/autofire`
   - **Aliases:** `/af`
   - **Arguments:** none (toggles), `on`, `off`
