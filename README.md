@@ -895,6 +895,10 @@ ___
   - `161` Raw worn haste
   - `162` Eligible buff haste before the combined normal-haste cap
 
+  - `163–168` Bonus ATK and estimated damage shield
+  - `169–176` Raw worn Mod2 stats / reference caps
+  - `177–186` Class-aware bonus stat labels
+
   See [stat label documentation](docs/stat-labels.md) for formats, caps and limitations.
 
 - **LootAllButton**

@@ -33,6 +33,9 @@ namespace Bonus = Zeal::BonusStats;
 namespace {
 struct BonusSnapshot {
   Bonus::Effects worn, buffs;
+  Bonus::Attack atk;
+  Bonus::DamageShield ds;
+  Zeal::Game::Mod2Totals mod2;
   int level = 0, hp_aa = 0, ft_aa = 0;
   int innate = 0, natural = 0, mental = 0, body = 0;
   bool mana_user = false, valid = false;
@@ -64,6 +67,7 @@ BonusSnapshot read_bonuses() {
   out.mana_user = chr->Class >= ClassTypes::Warrior && chr->Class <= ClassTypes::Beastlord &&
                   chr->Class != ClassTypes::Warrior && chr->Class != ClassTypes::Monk &&
                   chr->Class != ClassTypes::Rogue;
+  out.mod2 = Zeal::Game::get_mod2_totals();
   for (int i = 0; i < GAME_NUM_INVENTORY_SLOTS; ++i) {
     if (i == EquipSlot::Ammo) continue;
     const auto *item = chr->InventoryItem[i];
@@ -92,6 +96,13 @@ BonusSnapshot read_bonuses() {
   out.body = chr->GetAbility(Bonus::kBodyMindMacId);
   out.hp_aa = Bonus::regen_aa(out.innate, out.natural, out.body);
   out.ft_aa = Bonus::mana_aa(out.mental, out.body);
+  // Native client totals already account for active spell effects and equipped worn
+  // spell effects. Reuse the same ATK logic as Zeal's existing offense calculation.
+  out.atk = Bonus::attack(chr->total_item_spell_affects(2),
+      chr->total_spell_affects(2, false, nullptr),
+      chr->is_spell_affecting_pc(Bonus::kPrimalAvatarSpellId));
+  out.ds = Bonus::damage_shield(chr->total_item_spell_affects(59), out.mod2.damage_shield,
+      chr->total_spell_affects(59, false, nullptr));
   out.valid = true;
   return out;
 }
@@ -111,7 +122,7 @@ const BonusSnapshot &cached_bonuses() {
 }
 
 bool bonus_label(int type, Zeal::GameUI::CXSTR *str, bool *override_color, ULONG *color) {
-  if (type < 150 || type > 162) return false;
+  if (type < 150 || type > 186) return false;
   if (!str || !override_color || !color) return false;
   const auto &s = cached_bonuses();
   if (!s.valid) { default_empty(str, override_color, color); return true; }
@@ -137,7 +148,15 @@ bool bonus_label(int type, Zeal::GameUI::CXSTR *str, bool *override_color, ULONG
     *color = value > 0 ? 0xffeeeeee : value < 0 ? 0xffff7777 : 0xffc0c0c0;
     Zeal::Game::CXStr_PrintString(str, percent ? "%d%%" : "%d", value);
   };
+  // Optional class-aware label groups for compact windows; regular labels retain their meaning.
+  if (type == 177 || type == 182) {
+    const char *name = type == 177 ? (s.mana_user ? "FT" : "ATK") : (s.mana_user ? "ATK" : "DS");
+    Zeal::Game::CXStr_PrintString(str, "%s", name);
+    return true;
+  }
+  type = Bonus::contextual_type(type, s.mana_user);
   switch (type) {
+    case 0: extra(0); break;  // Inapplicable AA column in a class-aware group.
     case 150: capped(s.worn.hp, Bonus::regen_cap(s.level), false, true); break;
     case 151: extra(s.hp_aa); break;
     case 152: extra(s.buffs.hp); break;
@@ -151,6 +170,21 @@ bool bonus_label(int type, Zeal::GameUI::CXSTR *str, bool *override_color, ULONG
     case 160: total(h.normal + h.over, true); break;
     case 161: extra(s.worn.haste1, true); break;
     case 162: extra(Bonus::haste_buff(s.level, s.buffs)); break;
+    case 163: total(s.atk.total()); break;
+    case 164: capped(s.atk.worn, Bonus::kWornAtkCap, false, true); break;
+    case 165: extra(s.atk.buff); break;
+    case 166: total(s.ds.total()); break;
+    case 167: extra(s.ds.gear()); break;
+    case 168: extra(s.ds.buff); break;
+    // Raw worn Mod2 totals / reference server caps, not authoritative server values.
+    case 169: capped(s.mod2.shielding, Bonus::kShieldingCap, true, true); break;
+    case 170: capped(s.mod2.spell_shield, Bonus::kSpellShieldCap, true, true); break;
+    case 171: capped(s.mod2.stun_resist, Bonus::kStunResistCap, true, true); break;
+    case 172: capped(s.mod2.strikethrough, Bonus::kStrikethroughCap, true, true); break;
+    case 173: capped(s.mod2.accuracy, Bonus::kAccuracyCap, false, true); break;
+    case 174: capped(s.mod2.avoidance, Bonus::kAvoidanceCap, false, true); break;
+    case 175: capped(s.mod2.combat_effects, Bonus::kCombatEffectsCap, false, true); break;
+    case 176: capped(s.mod2.damage_shield, Bonus::kItemDamageShieldCap, false, true); break;
   }
   return true;
 }
@@ -612,6 +646,11 @@ Labels::Labels(ZealService *zeal) {
       Zeal::Game::print_chat("FT: total %d; worn %d/%d, AA +%d, buffs %+d (mana user %s)", s.mana_user ? Bonus::effective_total(s.worn.mana, Bonus::kFtCap, s.ft_aa, s.buffs.mana) : 0, s.worn.mana, s.mana_user ? Bonus::kFtCap : 0, s.ft_aa, s.buffs.mana, s.mana_user ? "yes" : "no");
       Zeal::Game::print_chat("Haste: worn %d%%, buff v1 %d%%, v2 %d%%, v3 %d%%; effective %d/%d%% %+d%%",
           s.worn.haste1, s.buffs.haste1, s.buffs.haste2, s.buffs.haste3, h.normal, Bonus::haste_cap(s.level), h.over);
+      Zeal::Game::print_chat("Bonus ATK: total %d; worn %d/%d, spell %+d (raw offense, not displayed ATK)",
+          s.atk.total(), s.atk.worn, Bonus::kWornAtkCap, s.atk.buff);
+      Zeal::Game::print_chat("DS estimate: total %d; gear %d (worn spell %d, mod2 %d/%d), buffs %+d",
+          s.ds.total(), s.ds.gear(), s.ds.worn_spell, s.ds.mod2, Bonus::kItemDamageShieldCap, s.ds.buff);
+      Zeal::Game::print_mod2_stats(USERCOLOR_DEFAULT);
       Zeal::Game::print_chat("AA ranks: Innate Regeneration %d, Natural Healing %d, Mental Clarity %d, Body and Mind %d",
           s.innate, s.natural, s.mental, s.body);
       return true;
@@ -633,10 +672,10 @@ Labels::Labels(ZealService *zeal) {
     Zeal::Game::print_chat("Usage: /labels print (prints out all labels and values)");
     Zeal::Game::print_chat("       /labels showtargetspawnid (toggles the spawn id visibility)");
     Zeal::Game::print_chat("       /labels showtargetdistance (toggles the target distance visibility)");
-    Zeal::Game::print_chat("       /labels showstatcaps (toggles colored capped stats)");
+    Zeal::Game::print_chat("       /labels showstatcaps (toggles colored capped stats - beta)");
     Zeal::Game::print_chat("       /labels statcapcolor [R G B | RRGGBB | reset] (sets or reports cap color)");
     Zeal::Game::print_chat("       /labels statcaps (prints detected AA ranks and stat caps)");
-    Zeal::Game::print_chat("       /labels bonuses (prints worn, AA, buff regen and haste estimates)");
+    Zeal::Game::print_chat("       /labels bonuses (prints regen, haste, bonus ATK and DS estimates)");
     return true;
   });
 

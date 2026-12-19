@@ -23,6 +23,43 @@ constexpr int regen_aa(int innate, int natural, int body) {
 }
 constexpr int mana_aa(int mental, int body) { return rank(mental, 3) + rank(body, 1); }
 
+// Raw offense bonuses, distinct from the character's displayed ATK.
+constexpr int kWornAtkCap = 250;
+// Quarm-era server rule defaults; the legacy client does not receive these caps.
+constexpr int kShieldingCap = 35, kSpellShieldCap = 35, kStunResistCap = 35, kStrikethroughCap = 35;
+constexpr int kAccuracyCap = 150, kAvoidanceCap = 100, kCombatEffectsCap = 100;
+constexpr int kItemDamageShieldCap = 30; // Quarm default mod2 cap; worn spell DS is separate.
+// Generic contextual labels for limited-space UIs, separate from the individual stat EQTypes.
+// Return the underlying EQType, or 0 for an inapplicable AA component.
+constexpr int contextual_type(int type, bool mana_user) {
+  constexpr int mana_primary[] = {159, 153, 154, 155};
+  constexpr int melee_primary[] = {163, 164, 0, 165};
+  constexpr int melee_secondary[] = {166, 167, 0, 168};
+  if (type >= 178 && type <= 181)
+    return (mana_user ? mana_primary : melee_primary)[type - 178];
+  if (type >= 183 && type <= 186)
+    return (mana_user ? melee_primary : melee_secondary)[type - 183];
+  return type;
+}
+constexpr int kPrimalAvatarSpellId = 0x982;
+struct Attack {
+  int worn = 0, buff = 0;
+  constexpr int total() const { return smaller(worn, kWornAtkCap) + buff; }
+};
+constexpr Attack attack(int worn, int buff, bool primal_avatar) {
+  // Same cap allocation as the existing Zeal offense calculation.
+  return {worn + (primal_avatar ? 100 : 0), buff - (primal_avatar ? 100 : 0)};
+}
+struct DamageShield {
+  int worn_spell = 0, mod2 = 0, buff = 0;
+  constexpr int gear() const { return worn_spell + mod2; }
+  constexpr int total() const { return worn_spell + smaller(mod2, kItemDamageShieldCap) + buff; }
+};
+constexpr DamageShield damage_shield(int worn_spell_effect, int mod2, int buff_spell_effect) {
+  // Ordinary damage shields use negative SPA 59 values in the spell data.
+  return {-worn_spell_effect, mod2, -buff_spell_effect};
+}
+
 struct Effects {
   int hp = 0, mana = 0, haste1 = 0, haste2 = 0, haste3 = 0;
   static constexpr int combine_haste(int old_value, int value) {

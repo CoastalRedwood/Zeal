@@ -50,6 +50,35 @@ to the desired ID. No existing XML is changed by this contribution.
 | 160 | Effective total haste including overhaste | 125% |
 | 161 | Raw worn haste | 41% |
 | 162 | Eligible buff haste before combined cap, including eligible overhaste | 105% |
+| 163 | Effective raw bonus ATK | 86 |
+| 164 | Raw worn ATK / reference cap | 45/250 |
+| 165 | Active spell ATK | 41 |
+| 166 | Estimated combined damage shield | 37 |
+| 167 | Raw equipped DS (worn spell + Mod2) | 13 |
+| 168 | Active spell DS | 24 |
+| 169 | Raw shielding / reference cap | 35/35% |
+| 170 | Raw spell shielding / reference cap | 12/35% |
+| 171 | Raw stun resist / reference cap | 12/35% |
+| 172 | Raw strikethrough / reference cap | 12/35% |
+| 173 | Raw accuracy / reference cap | 25/150 |
+| 174 | Raw avoidance / reference cap | 20/100 |
+| 175 | Raw combat effects / reference cap | 0/100 |
+| 176 | Raw item DS / reference cap | 8/30 |
+| 177–181 | Contextual first stat name, total, gear, AA, buff | FT (mana) or ATK |
+| 182–186 | Contextual second stat name, total, gear, AA, buff | ATK (mana) or DS |
+
+ATK uses the native worn and spell SPA 2 totals, including Zeal's existing
+Primal Avatar allocation; it is not displayed ATK. Combined DS estimates
+ordinary positive damage shield points from native SPA 59 totals and
+transmitted item DS Mod2; only the item Mod2 part is capped at 30.
+Actual DS stacking and nonzero effects require in-game checks. Raw Mod2
+totals reuse the existing get_mod2_totals() helper and skip ammo. Reference
+caps are Quarm-era rule defaults, not server-transmitted values. Values
+remain raw even above the cap, and at/above cap use the configured color.
+The contextual labels are optional for compact custom UIs: 177–181 choose
+FT or ATK depending on class, 182–186 choose ATK or DS. Individual label
+IDs retain their previous semantics. No UI, texture, or layout is shipped
+in this contribution.
 
 Regen and FT values are bonus amounts per tick, not whole-character
 regeneration rates. Displayed worn amounts can exceed the worn cap, while
