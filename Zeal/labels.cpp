@@ -1,6 +1,7 @@
 #include "labels.h"
 
 #include "commands.h"
+#include "bonus_stats.h"
 #include "experience.h"
 #include "game_addresses.h"
 #include "game_functions.h"
@@ -9,6 +10,7 @@
 #include "hook_wrapper.h"
 #include "memory.h"
 #include "string_util.h"
+#include "stat_caps.h"
 #include "tick.h"
 #include "zeal.h"
 
@@ -27,11 +29,157 @@ static int get_target_distance() {
   return (distance < 250) ? distance : 0;
 }
 
+namespace Bonus = Zeal::BonusStats;
+namespace {
+struct BonusSnapshot {
+  Bonus::Effects worn, buffs;
+  int level = 0, hp_aa = 0, ft_aa = 0;
+  int innate = 0, natural = 0, mental = 0, body = 0;
+  bool mana_user = false, valid = false;
+};
+
+void add_bonus_spell(Bonus::Effects &effects, Zeal::GameStructures::GAMECHARINFO *chr,
+                     Zeal::GameStructures::SPELL *spell, int level,
+                     Zeal::GameStructures::_GAMEBUFFINFO *buff = nullptr) {
+  if (!spell || level <= 0 || level > 255) return;
+  for (int index = 0; index < 12; ++index) {
+    int attr = spell->Attrib[index];
+    if (attr != 0 && attr != 15 && attr != 11 && attr != 98 && attr != 119) continue;
+    int value = spell->CalculateAffectChange(chr, static_cast<BYTE>(level), static_cast<BYTE>(index));
+    if (buff && buff->Modifier > 10 && spell->IsInstrumentModdableSpellEffect(static_cast<BYTE>(attr)))
+      value = value * buff->Modifier / 10;
+    effects.add(attr, value);
+  }
+}
+
+BonusSnapshot read_bonuses() {
+  BonusSnapshot out;
+  auto *chr = Zeal::Game::get_char_info();
+  auto *mgr = Zeal::Game::get_spell_mgr();
+  if (!Zeal::Game::is_in_game() || !chr || !mgr || chr->Level < 1 || chr->Level > 65) return out;
+  out.level = chr->Level;
+  int count = chr->GetMaxBuffs();
+  if (count < 1 || count > 30) return out;
+  using namespace Zeal::GameEnums;
+  out.mana_user = chr->Class >= ClassTypes::Warrior && chr->Class <= ClassTypes::Beastlord &&
+                  chr->Class != ClassTypes::Warrior && chr->Class != ClassTypes::Monk &&
+                  chr->Class != ClassTypes::Rogue;
+  for (int i = 0; i < GAME_NUM_INVENTORY_SLOTS; ++i) {
+    if (i == EquipSlot::Ammo) continue;
+    const auto *item = chr->InventoryItem[i];
+    if (!item || item->Type != 0 || item->Common.RequiredLevel > out.level) continue;
+    // The server duplicates the exposed worn effect in both item fields.
+    // Never count both copies; clickies/procs aren't passive worn effects.
+    int id = 0, level = 0;
+    if (item->Common.IsStackableEx == ItemEffectWorn) {
+      id = item->Common.SpellIdEx;
+      level = item->Common.CastingLevelEx;
+    } else if (item->Common.EffectType == ItemEffectWorn) {
+      id = item->Common.SpellId;
+      level = item->Common.CastingLevel;
+    }
+    if (id > 0 && id < GAME_NUM_SPELLS)
+      add_bonus_spell(out.worn, chr, mgr->Spells[id], level > 0 ? level : out.level);
+  }
+  for (int slot = 0; slot < count; ++slot) {
+    auto *buff = chr->GetBuff(static_cast<WORD>(slot));
+    if (!buff || !buff->BuffType || buff->SpellId < 1 || buff->SpellId >= GAME_NUM_SPELLS) continue;
+    add_bonus_spell(out.buffs, chr, mgr->Spells[buff->SpellId], buff->CasterLevel, buff);
+  }
+  out.innate = Bonus::alias_rank(chr->GetAbility(Bonus::kInnateRegenMacId), chr->GetAbility(Bonus::kLegacyInnateRegenMacId));
+  out.natural = chr->GetAbility(Bonus::kNaturalHealingMacId);
+  out.mental = Bonus::alias_rank(chr->GetAbility(Bonus::kMentalClarityMacId), chr->GetAbility(Bonus::kLegacyMentalClarityMacId));
+  out.body = chr->GetAbility(Bonus::kBodyMindMacId);
+  out.hp_aa = Bonus::regen_aa(out.innate, out.natural, out.body);
+  out.ft_aa = Bonus::mana_aa(out.mental, out.body);
+  out.valid = true;
+  return out;
+}
+
+const BonusSnapshot &cached_bonuses() {
+  static BonusSnapshot snapshot;
+  static ULONGLONG last = 0;
+  static const Zeal::GameStructures::GAMECHARINFO *last_chr = nullptr;
+  auto now = GetTickCount64();
+  auto *chr = Zeal::Game::get_char_info();
+  if (chr != last_chr || now - last >= 250 || !snapshot.valid) {
+    snapshot = read_bonuses();
+    last = now;
+    last_chr = chr;
+  }
+  return snapshot;
+}
+
+bool bonus_label(int type, Zeal::GameUI::CXSTR *str, bool *override_color, ULONG *color) {
+  if (type < 150 || type > 162) return false;
+  if (!str || !override_color || !color) return false;
+  const auto &s = cached_bonuses();
+  if (!s.valid) { default_empty(str, override_color, color); return true; }
+  const auto h = Bonus::haste(s.level, s.worn, s.buffs);
+  const auto cap_rgb = Zeal::StatCaps::argb(ZealService::get_instance()->labels_hook->setting_stat_cap_color.get());
+  *override_color = true;
+  *color = 0xffc0c0c0;
+  auto capped = [&](int amount, int cap, bool percent, bool raw = false) {
+    int shown = raw ? amount : Bonus::smaller(amount, cap);
+    *color = cap > 0 && amount >= cap ? cap_rgb : (shown > 0 ? 0xff22dd22 : shown < 0 ? 0xffff7777 : 0xffc0c0c0);
+    Zeal::Game::CXStr_PrintString(str, percent ? "%d/%d%%" : "%d/%d", shown, cap);
+  };
+  auto extra = [&](int value, bool percent = false) {
+    *color = value > 0 ? 0xff22dd22 : value < 0 ? 0xffff7777 : 0xff808080;
+    Zeal::Game::CXStr_PrintString(str, percent ? "%d%%" : "%d", value);
+  };
+  if (((type >= 153 && type <= 155) || type == 159) && !s.mana_user) {
+    if (type == 153 || type == 159) Zeal::Game::CXStr_PrintString(str, "--");
+    else default_empty(str, override_color, color);
+    return true;
+  }
+  auto total = [&](int value, bool percent = false) {
+    *color = value > 0 ? 0xffeeeeee : value < 0 ? 0xffff7777 : 0xffc0c0c0;
+    Zeal::Game::CXStr_PrintString(str, percent ? "%d%%" : "%d", value);
+  };
+  switch (type) {
+    case 150: capped(s.worn.hp, Bonus::regen_cap(s.level), false, true); break;
+    case 151: extra(s.hp_aa); break;
+    case 152: extra(s.buffs.hp); break;
+    case 153: capped(s.worn.mana, Bonus::kFtCap, false, true); break;
+    case 154: extra(s.ft_aa); break;
+    case 155: extra(s.buffs.mana); break;
+    case 156: capped(h.normal, Bonus::haste_cap(s.level), true); break;
+    case 157: extra(h.over, true); break;
+    case 158: total(Bonus::effective_total(s.worn.hp, Bonus::regen_cap(s.level), s.hp_aa, s.buffs.hp)); break;
+    case 159: total(Bonus::effective_total(s.worn.mana, Bonus::kFtCap, s.ft_aa, s.buffs.mana)); break;
+    case 160: total(h.normal + h.over, true); break;
+    case 161: extra(s.worn.haste1, true); break;
+    case 162: extra(Bonus::haste_buff(s.level, s.buffs)); break;
+  }
+  return true;
+}
+}  // namespace
+
 bool GetLabelFromEq(int type, Zeal::GameUI::CXSTR *str, bool *override_color, ULONG *color) {
   ZealService *zeal = ZealService::get_instance();
   if (!Zeal::Game::is_in_game())
     return ZealService::get_instance()->hooks->hook_map["GetLabel"]->original(GetLabelFromEq)(type, str, override_color,
                                                                                               color);
+  if (zeal->labels_hook && bonus_label(type, str, override_color, color)) return true;
+  // Let the native client compute the actual displayed stat and its normal color.
+  // Only replace the color of a capped stat, never the text or original result.
+  if (Zeal::StatCaps::is_stat_label(type) && zeal->labels_hook &&
+      zeal->labels_hook->setting_show_stat_caps.get()) {
+    const bool result = zeal->hooks->hook_map["GetLabel"]->original(GetLabelFromEq)(type, str, override_color, color);
+    auto *character = Zeal::Game::get_char_info();
+    if (result && character && str && str->Data && override_color && color) {
+      const int max_stat = Zeal::StatCaps::cap(type, character->Level,
+          character->GetAbility(Zeal::StatCaps::kPlanarPowerMacId),
+          character->GetAbility(Zeal::StatCaps::kInnateEnlightenmentMacId));
+      const char *value = str->CastToCharPtr();
+      if (value && Zeal::StatCaps::at_cap(value, max_stat)) {
+        *override_color = true;
+        *color = Zeal::StatCaps::argb(zeal->labels_hook->setting_stat_cap_color.get());
+      }
+    }
+    return result;
+  }
   switch (type) {
     case 28:
       if (str && Zeal::Game::get_target()) {
@@ -414,6 +562,60 @@ Labels::Labels(ZealService *zeal) {
       Zeal::Game::print_chat("Show target distance (if < 250): %s", setting_show_target_distance.get() ? "ON" : "OFF");
       return true;
     }
+    if (args.size() == 2 && Zeal::String::compare_insensitive(args[1], "showstatcaps")) {
+      setting_show_stat_caps.toggle();
+      Zeal::Game::print_chat("Show stat caps: %s", setting_show_stat_caps.get() ? "ON" : "OFF");
+      return true;
+    }
+    if (args.size() >= 2 && Zeal::String::compare_insensitive(args[1], "statcapcolor")) {
+      int rgb = Zeal::StatCaps::valid_rgb_or_default(setting_stat_cap_color.get());
+      bool valid = false;
+      if (args.size() == 2) {  // Report the current color without changing it.
+        valid = true;
+      } else if (args.size() == 3 && Zeal::String::compare_insensitive(args[2], "reset")) {
+        rgb = Zeal::StatCaps::kDefaultRgb;
+        valid = true;
+      } else if (args.size() == 3) {
+        valid = Zeal::StatCaps::parse_hex(args[2], rgb);
+      } else if (args.size() == 5) {
+        valid = Zeal::StatCaps::parse_rgb(args[2], args[3], args[4], rgb);
+      }
+      if (!valid) {
+        Zeal::Game::print_chat("Usage: /labels statcapcolor [R G B | RRGGBB | reset] (RGB 0-255)");
+        return true;
+      }
+      if (args.size() > 2) setting_stat_cap_color.set(rgb);
+      Zeal::Game::print_chat("Stat cap color: #%06X (RGB %d %d %d)",
+          static_cast<unsigned int>(rgb), (rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255);
+      return true;
+    }
+    if (args.size() == 2 && Zeal::String::compare_insensitive(args[1], "statcaps")) {
+      auto *character = Zeal::Game::get_char_info();
+      if (!Zeal::Game::is_in_game() || !character) {
+        Zeal::Game::print_chat("Stat caps: enter the world first.");
+        return true;
+      }
+      const int pp = character->GetAbility(Zeal::StatCaps::kPlanarPowerMacId);
+      const int ie = character->GetAbility(Zeal::StatCaps::kInnateEnlightenmentMacId);
+      Zeal::Game::print_chat("Stat caps: level %d, Planar Power %d, Innate Enlightenment %d",
+          character->Level, pp, ie);
+      Zeal::Game::print_chat("Stat caps: STR/STA/DEX/AGI/CHA %d, INT/WIS %d",
+          Zeal::StatCaps::cap(5, character->Level, pp, ie),
+          Zeal::StatCaps::cap(10, character->Level, pp, ie));
+      return true;
+    }
+    if (args.size() == 2 && Zeal::String::compare_insensitive(args[1], "bonuses")) {
+      const auto s = read_bonuses();
+      if (!s.valid) { Zeal::Game::print_chat("Bonus stats: enter the world first."); return true; }
+      const auto h = Bonus::haste(s.level, s.worn, s.buffs);
+      Zeal::Game::print_chat("Regen: total %d; worn %d/%d, AA +%d, buffs +%d", Bonus::effective_total(s.worn.hp, Bonus::regen_cap(s.level), s.hp_aa, s.buffs.hp), s.worn.hp, Bonus::regen_cap(s.level), s.hp_aa, s.buffs.hp);
+      Zeal::Game::print_chat("FT: total %d; worn %d/%d, AA +%d, buffs %+d (mana user %s)", s.mana_user ? Bonus::effective_total(s.worn.mana, Bonus::kFtCap, s.ft_aa, s.buffs.mana) : 0, s.worn.mana, s.mana_user ? Bonus::kFtCap : 0, s.ft_aa, s.buffs.mana, s.mana_user ? "yes" : "no");
+      Zeal::Game::print_chat("Haste: worn %d%%, buff v1 %d%%, v2 %d%%, v3 %d%%; effective %d/%d%% %+d%%",
+          s.worn.haste1, s.buffs.haste1, s.buffs.haste2, s.buffs.haste3, h.normal, Bonus::haste_cap(s.level), h.over);
+      Zeal::Game::print_chat("AA ranks: Innate Regeneration %d, Natural Healing %d, Mental Clarity %d, Body and Mind %d",
+          s.innate, s.natural, s.mental, s.body);
+      return true;
+    }
     if (args.size() == 2 && Zeal::String::compare_insensitive(args[1], "print")) {
       for (int i = 0; i < 200; i++) {
         Zeal::GameUI::CXSTR tmp("");
@@ -431,6 +633,10 @@ Labels::Labels(ZealService *zeal) {
     Zeal::Game::print_chat("Usage: /labels print (prints out all labels and values)");
     Zeal::Game::print_chat("       /labels showtargetspawnid (toggles the spawn id visibility)");
     Zeal::Game::print_chat("       /labels showtargetdistance (toggles the target distance visibility)");
+    Zeal::Game::print_chat("       /labels showstatcaps (toggles colored capped stats)");
+    Zeal::Game::print_chat("       /labels statcapcolor [R G B | RRGGBB | reset] (sets or reports cap color)");
+    Zeal::Game::print_chat("       /labels statcaps (prints detected AA ranks and stat caps)");
+    Zeal::Game::print_chat("       /labels bonuses (prints worn, AA, buff regen and haste estimates)");
     return true;
   });
 

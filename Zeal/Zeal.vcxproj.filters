@@ -72,6 +72,12 @@
     <ClInclude Include="labels.h">
       <Filter>Header Files\hooks</Filter>
     </ClInclude>
+    <ClInclude Include="stat_caps.h">
+      <Filter>Header Files\helpers</Filter>
+    </ClInclude>
+    <ClInclude Include="bonus_stats.h">
+      <Filter>Header Files\helpers</Filter>
+    </ClInclude>
     <ClInclude Include="binds.h">
       <Filter>Header Files\hooks</Filter>
     </ClInclude>

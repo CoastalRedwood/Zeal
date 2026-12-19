@@ -235,6 +235,10 @@ ___
 - `/labels`
   - **Arguments:** `showtargetspawnid` (toggles visibility of the spawn id in the target name eqtype 28)
   - **Arguments:** `showtargetdistance` (toggles visibility of the target distance (if less than 250) in eqtype 28)
+  - **Arguments:** `showstatcaps` (toggle highlighting existing capped stats; off by default)
+  - **Arguments:** `statcapcolor [R G B | RRGGBB | reset]` (set or report cap highlight color)
+  - **Arguments:** `statcaps` (report detected stat caps and relevant AA ranks)
+  - **Arguments:** `bonuses` (report estimated regeneration, mana regeneration and haste breakdown)
   - **Description:** UI label settings.
 
 - `/lead`
@@ -877,6 +881,21 @@ ___
   - `138` Song Window Buff 4
   - `139` Song Window Buff 5
   - `140` Song Window Buff 6
+  - `150` Worn HP regeneration (raw/cap)
+  - `151` HP regeneration from AAs
+  - `152` HP regeneration from buffs
+  - `153` Worn mana regeneration (FT, raw/cap)
+  - `154` Mana regeneration from AAs
+  - `155` Mana regeneration from buffs
+  - `156` Effective normal haste / cap
+  - `157` Effective overhaste
+  - `158` Effective bonus HP regeneration total
+  - `159` Effective bonus mana regeneration total
+  - `160` Effective total haste, including overhaste
+  - `161` Raw worn haste
+  - `162` Eligible buff haste before the combined normal-haste cap
+
+  See [stat label documentation](docs/stat-labels.md) for formats, caps and limitations.
 
 - **LootAllButton**
 - **LinkAllButton** (w/option to select either `, ` or ` | ` delimiter)
