@@ -27,6 +27,7 @@
 #include "entity_manager.h"
 #include "equip_item.h"
 #include "experience.h"
+#include "familiar_dismiss.h"
 #include "find_pattern.h"
 #include "floating_damage.h"
 #include "game_addresses.h"
@@ -144,6 +145,7 @@ ZealService::ZealService() {
   melody = MakeCheckedUnique(Melody);
   page10_binds = MakeCheckedUnique(Page10Binds);
   autofire = MakeCheckedUnique(AutoFire);
+  familiar_dismiss = MakeCheckedUnique(FamiliarDismiss);
   netstat = MakeCheckedUnique(Netstat);
   tick = MakeCheckedUnique(Tick);
   buff_timers = MakeCheckedUnique(BuffTimers);

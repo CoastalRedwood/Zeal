@@ -156,6 +156,12 @@
     <ClInclude Include="ui_loot.h">
       <Filter>Header Files\ui</Filter>
     </ClInclude>
+    <ClInclude Include="familiar_dismiss.h">
+      <Filter>Header Files\hooks</Filter>
+    </ClInclude>
+    <ClInclude Include="familiar_dismiss_policy.h">
+      <Filter>Header Files\helpers</Filter>
+    </ClInclude>
     <ClInclude Include="autofire.h">
       <Filter>Header Files\hooks</Filter>
     </ClInclude>
@@ -418,6 +424,9 @@
     </ClCompile>
     <ClCompile Include="ui_loot.cpp">
       <Filter>Source Files\ui</Filter>
+    </ClCompile>
+    <ClCompile Include="familiar_dismiss.cpp">
+      <Filter>Source Files\hooks</Filter>
     </ClCompile>
     <ClCompile Include="autofire.cpp">
       <Filter>Source Files\hooks</Filter>
