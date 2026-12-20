@@ -37,6 +37,11 @@ int main() {
   assert(haste(65,worn,buffs).normal==100 && haste(65,worn,buffs).over==25);
   assert(haste_buff(65,buffs)==105);
   assert(haste(55,worn,buffs).normal==85);
+  static_assert(normal_haste_capped(65, {100, 0}));
+  static_assert(normal_haste_capped(65, {100, 25}));
+  static_assert(!normal_haste_capped(65, {80, 20}));
+  static_assert(!normal_haste_capped(65, {-70, 0}));
+  static_assert(normal_haste_capped(55, {85, 0}));
   assert(haste(20,worn,Effects{}).normal==10);
   buffs.add(11,30);
   assert(haste(65,worn,buffs).normal==-70 && haste(65,worn,buffs).over==0);

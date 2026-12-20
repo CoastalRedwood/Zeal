@@ -93,6 +93,9 @@ Haste uses the strongest relevant gear and buff haste contributions and
 the level-based normal and overhaste caps; slows can override normal haste.
 The raw contributions need not sum to the effective total because of caps.
 There is no separate AA haste contribution in this estimate.
+The total haste label (EQType 160) highlights only when normal haste reaches
+its level-based cap; overhaste contributes to the displayed total but not
+to the cap-color test.
 
 The bonus snapshot is read on demand when these EQTypes are queried and
 reused for up to 250 ms for the same character. /labels bonuses reports an

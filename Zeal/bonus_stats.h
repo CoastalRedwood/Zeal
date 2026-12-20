@@ -76,6 +76,9 @@ struct Effects {
   }
 };
 struct Haste { int normal; int over; };
+constexpr bool normal_haste_capped(int level, Haste h) {
+  return haste_cap(level) > 0 && h.normal >= haste_cap(level);
+}
 constexpr int haste_buff(int level, const Effects& buffs) {
   if (buffs.haste1 < 0) return buffs.haste1;
   int secondary = level > 49 ? smaller(buffs.haste2, 10) : 0;

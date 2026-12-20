@@ -167,7 +167,10 @@ bool bonus_label(int type, Zeal::GameUI::CXSTR *str, bool *override_color, ULONG
     case 157: extra(h.over, true); break;
     case 158: total(Bonus::effective_total(s.worn.hp, Bonus::regen_cap(s.level), s.hp_aa, s.buffs.hp)); break;
     case 159: total(Bonus::effective_total(s.worn.mana, Bonus::kFtCap, s.ft_aa, s.buffs.mana)); break;
-    case 160: total(h.normal + h.over, true); break;
+    case 160:
+      total(h.normal + h.over, true);
+      if (Bonus::normal_haste_capped(s.level, h)) *color = cap_rgb;
+      break;
     case 161: extra(s.worn.haste1, true); break;
     case 162: extra(Bonus::haste_buff(s.level, s.buffs)); break;
     case 163: total(s.atk.total()); break;
