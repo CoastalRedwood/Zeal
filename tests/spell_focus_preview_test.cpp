@@ -29,6 +29,17 @@ int main() {
   assert(!parse_rgb("0", "-1", "0", rgb));
   assert(!parse_hex("GGGGGG", rgb));
   assert(!parse_hex("12345", rgb));
+
+  // Do not repeat a fixed duration; preserve useful level-specific values.
+  assert(!show_level_duration("Duration: 360 ticks (36m)", 360));
+  assert(!show_level_duration("Duration: 120 ticks (12m)", 120));
+  assert(!show_level_duration("Duration: 4 ticks (24s)", 4));
+  assert(show_level_duration("Duration: 360 ticks (36m)", 600));
+  assert(show_level_duration("Duration: 44 ticks [4m24s] (L44) to 65 ticks [6m30s] (L65)", 65));
+  assert(show_level_duration("Duration: 14 ticks [1m24s] (L29) to 15 ticks [1m30s] (L30)", 14));
+  assert(show_level_duration("Duration: Unrecognized", 5));
+  assert(!show_level_duration("Duration: Instant", 0));
+
   Spell nuke = blank();
   nuke.id = 101; nuke.level = 65; nuke.resist = 2; nuke.target = 5;
   nuke.cast_ms = 8000; nuke.effect[0] = kCurrentHP; nuke.base[0] = -2740;
@@ -94,6 +105,111 @@ int main() {
   assert(best[Mana].usable_percent() == 20);
   consider(best, nuke, old);
   assert(best[Mana].unresolved && best[Mana].usable_percent() == 0);
+  // Actual Quarm Mana Preservation II (2343), Divine Light (1519).
+  Spell divine = blank();
+  divine.id = 1519; divine.level = 53; divine.type = 1;
+  divine.effect[0] = kCurrentHP; divine.base[0] = 910;
+  auto mp2 = focus_spell(132, 10);
+  mp2.id = 2343; mp2.name = "Mana Preservation II";
+  limit(mp2, 1, 134, 44); limit(mp2, 2, 139, -13);
+  assert(verified_level_decay(mp2, 1) == 0);
+  assert(matches(divine, mp2, Mana) == Match::No);
+  auto at_cap = divine; at_cap.level = 44;
+  assert(matches(at_cap, mp2, Mana) == Match::Yes);
+  at_cap.level = 45;
+  assert(matches(at_cap, mp2, Mana) == Match::No);
+  auto complete = divine; complete.id = 13; complete.level = 39;
+  assert(matches(complete, mp2, Mana) == Match::No);
+  Modifiers cleric;
+  cleric.spec = 200;
+  consider(cleric.gear, divine, mp2);
+  assert(!cleric.unresolved(Mana) && cleric.total(Mana) == 0);
+  auto divine_cost = combined_mana(350, cleric);
+  assert(divine_cost.low == 311 && divine_cost.high == 311);
+  auto mp3 = mp2;
+  mp3.id = 2344; mp3.name = "Mana Preservation III"; mp3.base[1] = 60;
+  consider(cleric.gear, divine, mp3);
+  assert(!cleric.unresolved(Mana) && cleric.total(Mana) == 10);
+  assert(combined_mana(350, cleric).low == 280 && combined_mana(350, cleric).high == 308);
+  auto changed = mp2; changed.base[1] = 43;
+  assert(matches(divine, changed, Mana) == Match::Unverified);
+  Selections warnings{};
+  consider(warnings, divine, changed); consider(warnings, divine, changed);
+  assert(warnings[Mana].unresolved && warnings[Mana].unresolved_names.size() == 1);
+  assert(warnings[Mana].unresolved_names[0] == "Mana Preservation II");
+  // Synthetic positive base2 case: server scales each random roll AFTER
+  // rolling 1..20; at 3 levels over the cap with 10% falloff, max=14, min=0.
+  auto decay = focus_spell(132, 20);
+  limit(decay, 1, 134, 50); decay.level_decay[1] = 10;
+  int scale = 0;
+  assert(matches(divine, decay, Mana, &scale) == Match::Yes && scale == 70);
+  Modifiers decayed;
+  consider(decayed.gear, divine, decay);
+  assert(decayed.total(Mana) == 14 && decayed.random_min(Mana) == 0);
+  auto decayed_cost = combined_mana(350, decayed);
+  assert(decayed_cost.low == 301 && decayed_cost.high == 350);
+  auto expired = divine; expired.level = 60;
+  assert(matches(expired, decay, Mana) == Match::No);
+  auto weaker = focus_spell(132, 15);
+  consider(decayed.gear, divine, weaker);
+  assert(decayed.total(Mana) == 15 && decayed.random_min(Mana) == 1);
+  auto decaying_buff = blank();
+  limit(decaying_buff, 0, 108, 1);
+  limit(decaying_buff, 1, 132, 20);
+  limit(decaying_buff, 2, 134, 50);
+  decaying_buff.level_decay[2] = 10;
+  consider_buff(decayed.buffs, divine, decaying_buff);
+  assert(decayed.buffs[Mana].percent == 14 && decayed.buffs[Mana].min_roll() == 0);
+  // Celestial Healing is SPA 100 (not CurrentHP regeneration).
+  auto celestial = blank();
+  celestial.id = 1444; celestial.type = 1; celestial.target = 5;
+  celestial.has_duration = true; celestial.ticks = 4;
+  celestial.effect[0] = kHealOverTime; celestial.formula[0] = 105;
+  std::array<int, kEffects> periodic_hp{};
+  periodic_hp[0] = 180;
+  Modifiers periodic;
+  auto totals = periodic_totals(celestial, periodic, periodic_hp);
+  assert(totals.healing.base == 720 && totals.healing.low == 720 && !totals.healing.changed());
+  periodic.gear[Duration].percent = 25;
+  periodic.gear[Heal].percent = 20; // Direct-heal focus must not change HoT magnitude.
+  periodic.healing_adept = 3; periodic.advanced_healing_adept = 3;
+  totals = periodic_totals(celestial, periodic, periodic_hp);
+  assert(totals.healing.base == 720 && totals.healing.low == 900 && totals.healing.high == 900 && totals.healing.changed());
+  periodic.gear[Duration].percent = 20;
+  assert(!periodic_totals(celestial, periodic, periodic_hp).healing.changed());
+  periodic.gear[Duration].percent = 25;
+  periodic.reinforcement = 3; // 4 -> 5 AA ticks -> 6 with focus.
+  assert(periodic_totals(celestial, periodic, periodic_hp).healing.low == 1080);
+  periodic.gear[Duration].unresolved = true;
+  assert(!periodic_totals(celestial, periodic, periodic_hp).healing.focused_known);
+  auto regen = celestial; regen.effect[0] = kCurrentHP;
+  assert(periodic_totals(regen, periodic, periodic_hp).healing.base == 0);
+  // Ordinary DoT: damage focus and duration are both included, per target.
+  auto normal_dot = blank();
+  normal_dot.type = 0; normal_dot.target = 5; normal_dot.has_duration = true;
+  normal_dot.ticks = 12; normal_dot.effect[0] = kCurrentHP; normal_dot.formula[0] = 100;
+  periodic_hp[0] = -200;
+  periodic = Modifiers{};
+  periodic.gear[Duration].percent = 25; periodic.gear[Damage].percent = 20;
+  totals = periodic_totals(normal_dot, periodic, periodic_hp);
+  assert(totals.damage.base == 2400 && totals.damage.low == 3030 && totals.damage.high == 3600);
+  auto mixed = normal_dot; mixed.effect[1] = kCurrentHPOnce; periodic_hp[1] = -90;
+  totals = periodic_totals(mixed, periodic, periodic_hp);
+  assert(totals.damage.periodic_only && totals.damage.base == 2400 && totals.damage.high == 3600);
+  auto random_dot = normal_dot; random_dot.formula[0] = 123;
+  assert(periodic_totals(random_dot, periodic, periodic_hp).damage.base == 0);
+  auto splurt_dot = normal_dot; splurt_dot.splurt = true;
+  assert(periodic_totals(splurt_dot, periodic, periodic_hp).damage.base == 0);
+  auto periodic_tap = normal_dot; periodic_tap.target = 13;
+  assert(periodic_totals(periodic_tap, periodic, periodic_hp).damage.base == 0);
+  auto direct = normal_dot; direct.has_duration = false;
+  assert(periodic_totals(direct, periodic, periodic_hp).damage.base == 0);
+  periodic.gear[Damage].unresolved = true;
+  totals = periodic_totals(normal_dot, periodic, periodic_hp);
+  assert(totals.damage.base == 2400 && !totals.damage.focused_known && !totals.damage.changed());
+  periodic.gear[Damage].unresolved = false;
+  periodic.gear[Damage].min_percent = 0;  // Degraded focus can roll zero.
+  assert(periodic_totals(normal_dot, periodic, periodic_hp).damage.low == 3000);
   auto gloves = focus_spell(132, 25);
   limit(gloves, 1, 139, nuke.id); // Spell-specific limit (test stand-in ID).
   auto boots = focus_spell(132, 20);
@@ -150,6 +266,84 @@ int main() {
   m.reinforcement = 3; m.reinforcement_mastery = 1;
   m.gear[Duration].percent = 20; m.buffs[Duration].percent = 10;
   assert(combined_duration(longbuff, m) == 1560);
+  // Database records: Night's Dark Terror (3241), target 5, 120 ticks;
+  // Zephyr of Brell (2305), beneficial 20% duration, level <=65,
+  // excludes Complete Heal and Divine Aura, minimum 8 ticks.
+  auto ndt = blank();
+  ndt.id = 3241; ndt.name = "Night's Dark Terror"; ndt.level = 63;
+  ndt.type = 1; ndt.target = 5; ndt.ticks = 120; ndt.has_duration = true;
+  limit(ndt, 0, 58, 82); limit(ndt, 1, 85, 1965);
+  limit(ndt, 2, 2, 45); limit(ndt, 3, 5, 120);
+  auto zephyr = focus_spell(128, 20);
+  zephyr.id = 2305; zephyr.name = "Zephyr of Brell";
+  limit(zephyr, 1, 134, 65); limit(zephyr, 2, 138, 1);
+  limit(zephyr, 3, 137, -101); limit(zephyr, 4, 137, -40);
+  limit(zephyr, 5, 140, 8);
+  Modifiers ndt_mods;
+  assert(supports_duration_preview(ndt));
+  assert(combined_duration(ndt, ndt_mods) == 120);
+  consider(ndt_mods.gear, ndt, zephyr);
+  assert(!ndt_mods.unresolved(Duration) && ndt_mods.total(Duration) == 20);
+  assert(combined_duration(ndt, ndt_mods) == 144);
+  ndt_mods.reinforcement = 3; ndt_mods.reinforcement_mastery = 1;
+  assert(combined_duration(ndt, ndt_mods) == 216);
+  auto self_illusion = ndt; self_illusion.target = 6; self_illusion.id = 597;
+  self_illusion.base_duration = 360; self_illusion.ticks = 360;
+  assert(supports_duration_preview(self_illusion) && qualifies_illusion_floor(self_illusion));
+  // Air Elemental and Froglok: 360 -> 540 -> floor 600 -> focus 720.
+  assert(combined_duration(self_illusion, ndt_mods) == 720);
+  auto froglok = self_illusion; froglok.id = 3063;
+  assert(combined_duration(froglok, ndt_mods) == 720);
+  auto wolf_illusion = self_illusion; wolf_illusion.id = 3586;
+  wolf_illusion.base_duration = 720; wolf_illusion.ticks = 720;
+  assert(combined_duration(wolf_illusion, ndt_mods) == 1296);
+  auto short_illusion = self_illusion; short_illusion.base_duration = 99; short_illusion.ticks = 65;
+  assert(!qualifies_illusion_floor(short_illusion));
+  assert(combined_duration(short_illusion, ndt_mods) == 116);
+  auto boundary = self_illusion; boundary.base_duration = 100; boundary.ticks = 65;
+  assert(qualifies_illusion_floor(boundary) && combined_duration(boundary, ndt_mods) == 720);
+  auto minor = self_illusion; minor.id = 287;
+  auto tree = self_illusion; tree.id = 601;
+  assert(!qualifies_illusion_floor(minor) && combined_duration(minor, ndt_mods) == 648);
+  assert(!qualifies_illusion_floor(tree) && combined_duration(tree, ndt_mods) == 648);
+  auto persistent = ndt_mods; persistent.illusion_persistence = true;
+  assert(combined_duration(self_illusion, persistent) == 12000);
+  // Guise of the Deceiver casts Illusion: Dark Elf (590) even on WAR.
+  // The verified click preview includes the one-hour floor and trained AAs,
+  // never assumes the normal worn/buff focus eligibility.
+  auto guise = self_illusion; guise.id = 590; guise.level = 255;
+  Modifiers warrior_click;
+  warrior_click.caster_class = 1;
+  assert(click_illusion_duration(guise, warrior_click) == 600);
+  warrior_click.gear[Duration].percent = 20;
+  assert(click_illusion_duration(guise, warrior_click) == 600);
+  assert(click_illusion_duration(guise, ndt_mods) == 600);
+  assert(click_illusion_duration(wolf_illusion, ndt_mods) == 1080);
+  assert(click_illusion_duration(guise, persistent) == 10000);
+  assert(click_illusion_duration(ndt, warrior_click) == 0);
+  assert(click_illusion_duration(nuke, warrior_click) == 0);
+  assert(click_illusion_duration(minor, warrior_click) == 360);
+
+  assert(combined_duration(ndt, persistent) == 216);
+  // Boon of the Garou's formula 7 produces 65 ticks despite raw cap 0.
+  auto boon = ndt; boon.id = 1474; boon.level = 44; boon.ticks = 65; boon.base_duration = 0;
+  assert(supports_duration_preview(boon) && !has_raw_duration(boon));
+  Modifiers boon_mods;
+  boon_mods.reinforcement = 3; boon_mods.reinforcement_mastery = 1;
+  consider(boon_mods.gear, boon, zephyr);
+  assert(boon_mods.total(Duration) == 20 && !boon_mods.unresolved(Duration));
+  assert(combined_duration(boon, boon_mods) == 116);
+  // Do not accidentally broaden the raw-duration-dependent server filters.
+  auto instant_limit = focus_spell(127, 15); limit(instant_limit, 1, 141, 1);
+  assert(matches(boon, instant_limit, Haste) == Match::Yes);
+  boon.cast_ms = 4000; boon_mods.deftness = 3; boon_mods.quick_buff = 3;
+  assert(combined_cast(boon, boon_mods) == 4000);
+  auto splurt_duration = ndt; splurt_duration.splurt = true;
+  assert(!supports_duration_preview(splurt_duration));
+  auto song_duration = ndt; song_duration.bard_song = true;
+  assert(!supports_duration_preview(song_duration));
+  assert(supports_duration_preview(longbuff));
+
   assert(duration_aa(nuke, m) == 0);
   m.gear[Damage].percent = 30; m.buffs[Damage].percent = 10;
   auto damage_bounds = combined_power(2740, Damage, m);
@@ -195,6 +389,50 @@ int main() {
   assert(crit_kind(self) == CritKind::None);
   assert(crit_kind(buff) == CritKind::None);
   heal.id = 13; assert(crit_kind(heal) == CritKind::None);
+  // Critical damage ranges: focus is never multiplied by the direct crit.
+  Modifiers cm;
+  cm.caster_class = 12; cm.caster_level = 65; cm.caster_int = 355; cm.caster_dex = 298;
+  cm.fury = 3; cm.fury_mastery = 3; cm.fury_magic_mastery = 3;
+  cm.gear[Damage].percent = 30;
+  auto cd = direct_crit_damage(nuke, cm, 2740);
+  assert(cd.ordinary_available && cd.innate_available);
+  assert(cd.ordinary.low == 5507 && cd.ordinary.high == 6302);
+  assert(cd.innate.low == 2794 && cd.innate.high == 4932);
+  cm.buffs[Damage].percent = 15;
+  cd = direct_crit_damage(nuke, cm, 2740);
+  assert(cd.ordinary.low == 5534 && cd.ordinary.high == 6713);
+  assert(cd.innate.low == 2821 && cd.innate.high == 5343);
+  cm.buffs[Damage].percent = 0;
+  cm.fury = 1;
+  cd = direct_crit_damage(nuke, cm, 2740);
+  assert(cd.ordinary.low == 3671 && cd.ordinary.high == 4466);
+  cm.fury = 2;
+  cd = direct_crit_damage(nuke, cm, 2740);
+  assert(cd.ordinary.low == 4575 && cd.ordinary.high == 5370);
+  cm.fury = 0; cm.fury_mastery = 0; cm.fury_magic_mastery = 0;
+  cd = direct_crit_damage(nuke, cm, 2740);
+  assert(!cd.ordinary_available && cd.innate_available);
+  cm.gear[Damage].percent = 0;
+  cd = direct_crit_damage(nuke, cm, 2740);
+  assert(cd.innate.low == 2767 && cd.innate.high == 4110);
+  assert(direct_crit_hit(101, 33, 3) == 137); // truncate the two bonuses separately
+  cm.caster_int = -1;
+  assert(!direct_crit_damage(nuke, cm, 2740).innate_available);
+  cm.caster_int = 255; cm.fury = 3;
+  cm.gear[Damage].unresolved = true;
+  assert(!direct_crit_damage(nuke, cm, 2740).ordinary_available);
+  cm.gear[Damage].unresolved = false;
+  assert(!direct_crit_damage(dot, cm, 2740).ordinary_available);
+  assert(!direct_crit_damage(self, cm, 2740).ordinary_available);
+  auto tap = nuke; tap.target = 13;
+  assert(!direct_crit_damage(tap, cm, 2740).ordinary_available);
+  auto multi = nuke; multi.effect[1] = kCurrentHP; multi.base[1] = -100;
+  assert(!direct_crit_damage(multi, cm, 2740).ordinary_available);
+  cm.caster_class = 13;
+  cd = direct_crit_damage(nuke, cm, 2740);
+  assert(cd.ordinary_available && !cd.innate_available);
+  cm.caster_class = 5;
+  assert(!direct_crit_damage(nuke, cm, 2740).ordinary_available);
   assert(read_stat(" 355 ") == 355 && read_stat("unknown") == -1);
   m.gear_direct_crit = 9; m.buff_direct_crit = 5;
   assert(critical_chance(CritKind::Direct, m).total == 27);

@@ -6,6 +6,7 @@
 #include <format>
 #include <fstream>
 #include <regex>
+#include <vector>
 
 #include "callbacks.h"
 #include "commands.h"
@@ -429,7 +430,8 @@ static void add_value_at_level(std::string &line, Zeal::GameStructures::SPELL *s
 
   if (is_duration) {
     short ticks = spell->CalculateSpellDuration(char_info, level);
-    if (ticks > 0 && !is_buff) line += std::format("<c \"#c0c000\"> [{} ticks @ L{}]</c>", ticks, level);  // In yellow.
+    if (!is_buff && Zeal::SpellFocusPreview::show_level_duration(line, ticks))
+      line += std::format("<c \"#c0c000\"> [{} ticks @ L{}]</c>", ticks, level);  // In yellow.
     return;
   }
 
@@ -521,6 +523,17 @@ static void append_item_focus_info(Zeal::GameUI::ItemDisplayWnd *wnd, Zeal::Game
   return;
 }
 
+namespace FocusPreview = Zeal::SpellFocusPreview;
+static FocusPreview::Spell ReadPreviewSpell(const Zeal::GameStructures::SPELL &spell);
+
+static std::string FormatPreviewDuration(int ticks) {
+  std::string time;
+  if (ticks >= 600) time += std::format("{}h", ticks / 600);
+  if ((ticks % 600) >= 10) time += std::format("{}m", (ticks % 600) / 10);
+  if (ticks % 10 != 0 || time.empty()) time += std::format("{}s", (ticks % 10) * 6);
+  return std::format("{} ticks / {}", ticks, time);
+}
+
 // Appends item effects (proc, worn, click, spell scroll) to the item display text
 // if enabled and the info is available.
 static void append_item_effect_info(Zeal::GameUI::ItemDisplayWnd *wnd, Zeal::GameStructures::_GAMEITEMINFO *item) {
@@ -562,6 +575,22 @@ static void append_item_effect_info(Zeal::GameUI::ItemDisplayWnd *wnd, Zeal::Gam
   if (!is_spell_scroll)
     wnd->DisplayText.Append(std::format("Effect casting level: {}{}", level, stml_line_break).c_str());
 
+  auto *display = ZealService::get_instance()->item_displays.get();
+  int illusion_ticks = 0;
+  if (is_click_effect && display->setting_spell_focus_preview.get() &&
+      spell->DurationType > 0 && spell->DurationType < 200 && level > 0 && level <= 255) {
+    auto preview = ReadPreviewSpell(*spell);
+    if (FocusPreview::is_self_illusion(preview)) {
+      preview.ticks = spell->CalculateSpellDuration(char_info, static_cast<BYTE>(level));
+      FocusPreview::Modifiers modifiers;
+      modifiers.reinforcement = char_info->GetAbility(21);
+      modifiers.reinforcement_mastery = char_info->GetAbility(113);
+      modifiers.illusion_persistence = char_info->GetAbility(55) > 0;
+      const int adjusted = FocusPreview::click_illusion_duration(preview, modifiers);
+      if (adjusted > 0 && adjusted != preview.ticks) illusion_ticks = adjusted;
+    }
+  }
+
   auto lines = Zeal::String::split_text(description, "^");
   for (auto &line : lines) {
     if (line.starts_with("Skill:") || line.starts_with("Mana Cost:") || line.starts_with("Classes:") || line.empty())
@@ -576,6 +605,10 @@ static void append_item_effect_info(Zeal::GameUI::ItemDisplayWnd *wnd, Zeal::Gam
       continue;  // Skip, these are also ignored for worn effects.
 
     add_value_at_level(line, spell, level);
+    if (illusion_ticks > 0 && line.starts_with("Duration:")) {
+      const auto rgb = FocusPreview::valid_rgb_or_default(display->setting_spell_focus_color.get());
+      line += std::format(" <c \"#{:06X}\">({}, before focus)</c>", rgb, FormatPreviewDuration(illusion_ticks));
+    }
     if (line.starts_with("  "))
       line = "&nbsp;&nbsp;" + line + stml_line_break;  // Indent effects for items.
     else if (line.starts_with(" 1"))
@@ -588,8 +621,6 @@ static void append_item_effect_info(Zeal::GameUI::ItemDisplayWnd *wnd, Zeal::Gam
   return;
 }
 
-namespace FocusPreview = Zeal::SpellFocusPreview;
-
 static FocusPreview::Spell ReadPreviewSpell(const Zeal::GameStructures::SPELL &spell) {
   FocusPreview::Spell result;
   result.id = spell.ID;
@@ -597,18 +628,23 @@ static FocusPreview::Spell ReadPreviewSpell(const Zeal::GameStructures::SPELL &s
   result.target = spell.TargetType;
   result.type = spell.SpellType;
   result.cast_ms = spell.CastTime;
-  result.has_duration = spell.DurationValue1 != 0;
+  result.base_duration = static_cast<int>(spell.DurationValue1);
+  result.has_duration = spell.DurationType != 0; // IsBuffSpell: formula can give ticks even with cap 0.
   result.bard_song = spell.IsBardSong();
   if (spell.Name) {
     std::string_view name(spell.Name);
+    result.name = name;
     result.special_summon = name == "Manifest Elements" || name == "Call of the Hero";
   }
   for (int i = 0; i < FocusPreview::kEffects; ++i) {
     result.effect[i] = spell.Attrib[i];
     result.base[i] = spell.Base[i];
     int formula = spell.Calc[i];
+    result.formula[i] = formula;
     if (formula == 107 || formula == 108 || formula == 120 || formula == 122) result.splurt = true;
   }
+  for (int i = 0; i < FocusPreview::kEffects; ++i)
+    result.level_decay[i] = FocusPreview::verified_level_decay(result, i);
   return result;
 }
 
@@ -658,6 +694,8 @@ static FocusPreview::Modifiers ReadSpellModifiers(Zeal::GameStructures::GAMECHAR
   m.fury = character->GetAbility(23);
   m.reinforcement = character->GetAbility(21);
   m.reinforcement_mastery = character->GetAbility(113);
+  // Oct 25 DB: Permanent Illusion, server AA 158, eqmacid 55, SPA 238.
+  m.illusion_persistence = character->GetAbility(55) > 0;
   m.healing_adept = character->GetAbility(18);
   m.advanced_healing_adept = character->GetAbility(146);
   m.fury_mastery = character->GetAbility(114);
@@ -679,7 +717,10 @@ static FocusPreview::Modifiers ReadSpellModifiers(Zeal::GameStructures::GAMECHAR
   auto *spells = Zeal::Game::get_spell_mgr();
   int count = character->GetMaxBuffs();
   if (!spells || count < 1 || count > 30) {
-    for (auto &f : m.buffs) f.unresolved = true;
+    for (auto &f : m.buffs) {
+      f.unresolved = true;
+      f.unresolved_names.emplace_back("Active buff data unavailable");
+    }
     return m;
   }
   for (int slot = 0; slot < count; ++slot) {
@@ -709,18 +750,24 @@ static void AppendFocusPreview(std::string &line, Zeal::GameStructures::SPELL *s
   const int cast = FocusPreview::combined_cast(preview, focus);
   const int range = focus.total(FocusPreview::Range);
   const int duration = FocusPreview::combined_duration(preview, focus);
-  if (line.starts_with("Mana Cost:") && spell->Mana > 0 && !focus.unresolved(FocusPreview::Mana) &&
-      (mana != spell->Mana || focus.total(FocusPreview::Mana) > 0)) {
-    value = FormatFocusBounds(FocusPreview::combined_mana(spell->Mana, focus));
+  if (line.starts_with("Mana Cost:") && spell->Mana > 0) {
+    if (focus.unresolved(FocusPreview::Mana)) {
+      // Show the independently known specialization/AA result, not a guessed
+      // final cost when a potentially applicable focus is unresolved.
+      if (mana != spell->Mana) value = std::format("specialization/AA only: {}", mana);
+    } else if (mana != spell->Mana || focus.total(FocusPreview::Mana) > 0) {
+      value = FormatFocusBounds(FocusPreview::combined_mana(spell->Mana, focus));
+    }
   } else if (line.starts_with("Cast Time:") && spell->CastTime > 0 && !focus.unresolved(FocusPreview::Haste) && cast != preview.cast_ms) {
     value = std::format("{:.2f}s", cast / 1000.0);
   } else if (line.starts_with("Range:") && spell->Range > 0 && range > 0 && !focus.unresolved(FocusPreview::Range) && preview.target != 6) {
     value = std::format("{:.1f}", FocusPreview::range(spell->Range, range));
-  } else if (line.starts_with("Duration:") && preview.ticks > 0 && duration != preview.ticks && !focus.unresolved(FocusPreview::Duration) &&
-             !FocusPreview::has_effect(preview, 58) &&
-             spell->DurationType > 0 && spell->DurationType < 200 && !preview.splurt) {
-    int ticks = duration;
-    value = std::format("{} ticks ({}h{}m{}s)", ticks, ticks / 600, (ticks % 600) / 10, (ticks % 10) * 6);
+  } else if (line.starts_with("Duration:") && FocusPreview::supports_duration_preview(preview) &&
+             duration != preview.ticks && !focus.unresolved(FocusPreview::Duration) &&
+             spell->DurationType > 0 && spell->DurationType < 200) {
+    value = FormatPreviewDuration(duration);
+    if (FocusPreview::is_self_illusion(preview)) value += ", self cast";
+    else if (FocusPreview::has_effect(preview, 58) && focus.illusion_persistence) value += ", other target";
   } else {
     const int index = FocusPreview::effect_index(line);
     // Normal CurrentHP only. Percent heals, complete heals, HP once,
@@ -803,6 +850,35 @@ static bool UpdateSetSpellTextEnhanced(Zeal::GameUI::ItemDisplayWnd *wnd, int sp
     line += stml_line_break;
     wnd->DisplayText.Append(line.c_str());
   }
+  bool periodic_shown = false;
+  if (gear_preview && preview.has_duration && preview.ticks > 0 &&
+      spell->DurationType > 0 && spell->DurationType < 200 && !preview.splurt) {
+    std::array<int, FocusPreview::kEffects> hp{};
+    for (int i = 0; i < FocusPreview::kEffects; ++i) {
+      if (preview.effect[i] != FocusPreview::kCurrentHP &&
+          preview.effect[i] != FocusPreview::kHealOverTime) continue;
+      hp[i] = spell->CalculateAffectChange(char_info, static_cast<BYTE>(char_info->Level),
+                                           static_cast<BYTE>(i));
+    }
+    const auto totals = FocusPreview::periodic_totals(preview, focus, hp);
+    const auto rgb = FocusPreview::valid_rgb_or_default(display->setting_spell_focus_color.get());
+    auto append_total = [&](const FocusPreview::PeriodicTotal &total, const char *label) {
+      if (total.base <= 0) return;
+      std::string line = std::format("{}: {}", label, total.base);
+      if (total.changed()) {
+        const auto value = total.low == total.high ? std::format("{}", total.low) :
+                                                   std::format("{}-{}", total.low, total.high);
+        line += std::format(" <c \"#{:06X}\">({})</c>", rgb, value);
+      } else if (!total.focused_known) {
+        line += " (adjusted total unavailable)";
+      }
+      wnd->DisplayText.Append((line + "<BR>").c_str());
+      periodic_shown = true;
+      focus_shown = true;
+    };
+    append_total(totals.damage, totals.damage.periodic_only ? "Total Damage (DoT only)" : "Total Damage");
+    append_total(totals.healing, totals.healing.periodic_only ? "Total Healing (HoT only)" : "Total Healing");
+  }
   if (gear_preview) {
     auto kind = FocusPreview::crit_kind(preview);
     // These special AA attacks have server-specific handling outside this preview.
@@ -821,22 +897,55 @@ static bool UpdateSetSpellTextEnhanced(Zeal::GameUI::ItemDisplayWnd *wnd, int sp
         detail += crit.innate_known ? std::format(" | Innate {:.2f}% (second roll)", crit.innate) : " | Innate unavailable";
       wnd->DisplayText.Append(std::format("<BR>{}: <c \"#{:06X}\">{:.2f}%</c>{} ({})<BR>",
           name, rgb, crit.total, crit.innate_known ? "" : " known", detail).c_str());
-      wnd->DisplayText.Append("<c \"#A0A0A0\">Crit estimate: no gear/buff crit modifiers in verified Oct 25 Quarm data. Special/server effects not included.</c><BR>");
+      if (kind == FocusPreview::CritKind::Direct) {
+        for (int i = 0; i < FocusPreview::kEffects; ++i) {
+          if (preview.effect[i] != FocusPreview::kCurrentHP || preview.base[i] >= 0) continue;
+          const int hp = spell->CalculateAffectChange(
+              char_info, static_cast<BYTE>(char_info->Level), static_cast<BYTE>(i));
+          if (hp >= 0) break;
+          const auto damage = FocusPreview::direct_crit_damage(preview, focus, -hp);
+          if (damage.ordinary_available)
+            wnd->DisplayText.Append(std::format("AA critical damage: <c \"#{:06X}\">{}</c><BR>",
+                rgb, FormatFocusBounds(damage.ordinary)).c_str());
+          if (damage.innate_available)
+            wnd->DisplayText.Append(std::format("Innate critical damage: <c \"#{:06X}\">{}</c><BR>",
+                rgb, FormatFocusBounds(damage.innate)).c_str());
+          break;
+        }
+      }
       focus_shown = true;
     }
   }
   if (gear_preview && focus_shown)
-    wnd->DisplayText.Append("<BR><c \"#A0A0A0\">Estimate: gear, supported AAs, specialization and active focus buffs. Damage/heal ranges exclude crits, resists and target effects.</c><BR>");
+    wnd->DisplayText.Append("<BR><c \"#A0A0A0\">Estimate: gear, supported AAs, specialization and active focus buffs. Excludes resists and target effects.</c><BR>");
+  if (periodic_shown)
+    wnd->DisplayText.Append("<c \"#A0A0A0\">Periodic totals use displayed ticks per target, before crits or overhealing. Actual tick count may vary.</c><BR>");
   if (gear_preview) {
-    std::string unresolved;
-    static const char *names[] = {"damage", "healing", "haste", "duration", "range", "mana"};
-    for (int i = 0; i < FocusPreview::Count; ++i) {
-      if (!focus.unresolved(static_cast<FocusPreview::Kind>(i))) continue;
-      if (!unresolved.empty()) unresolved += ", ";
-      unresolved += names[i];
+    std::vector<std::string> unresolved_names;
+    auto append_names = [&](const FocusPreview::Selections &pool) {
+      for (const auto &selection : pool) {
+        if (!selection.unresolved) continue;
+        for (const auto &name : selection.unresolved_names)
+          if (std::find(unresolved_names.begin(), unresolved_names.end(), name) == unresolved_names.end())
+            unresolved_names.push_back(name);
+      }
+    };
+    append_names(focus.gear);
+    append_names(focus.buffs);
+    if (!unresolved_names.empty()) {
+      std::string unresolved;
+      for (const auto &name : unresolved_names) {
+        if (!unresolved.empty()) unresolved += ", ";
+        // Spell names are client data, not STML markup.
+        for (char c : name) {
+          if (c == '<') unresolved += "&lt;";
+          else if (c == '>') unresolved += "&gt;";
+          else if (c == '&') unresolved += "&amp;";
+          else unresolved += c;
+        }
+      }
+      wnd->DisplayText.Append(std::format("<c \"#C0C000\">Unverified focus: {}.</c><BR>", unresolved));
     }
-    if (!unresolved.empty())
-      wnd->DisplayText.Append(std::format("<c \"#C0C000\">Unverified focus (level decay or unsupported effect): {}.</c><BR>", unresolved));
   }
 
   return true;
