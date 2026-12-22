@@ -45,8 +45,8 @@ to the desired ID. No existing XML is changed by this contribution.
 | 155 | Mana regeneration from buffs | 45 |
 | 156 | Effective normal haste / level cap | 100/100% |
 | 157 | Effective overhaste | 25% |
-| 158 | Effective bonus HP regeneration total | 19 |
-| 159 | Effective bonus mana regeneration total | 63 |
+| 158 | Effective HP regeneration total (including base) | 29 |
+| 159 | Effective mana regeneration total (including base) | 85 |
 | 160 | Effective total haste including overhaste | 125% |
 | 161 | Raw worn haste | 41% |
 | 162 | Eligible buff haste before combined cap, including eligible overhaste | 105% |
@@ -66,6 +66,8 @@ to the desired ID. No existing XML is changed by this contribution.
 | 176 | Raw item DS / reference cap | 8/30 |
 | 177–181 | Contextual first stat name, total, gear, AA, buff | FT (mana) or ATK |
 | 182–186 | Contextual second stat name, total, gear, AA, buff | ATK (mana) or DS |
+| 187 | Base HP regeneration per tick | 10 |
+| 188 | Base mana regeneration per tick (non-mana classes: -) | 22 |
 
 ATK uses the native worn and spell SPA 2 totals, including Zeal's existing
 Primal Avatar allocation; it is not displayed ATK. Combined DS estimates
@@ -76,18 +78,35 @@ totals reuse the existing get_mod2_totals() helper and skip ammo. Reference
 caps are Quarm-era rule defaults, not server-transmitted values. Values
 remain raw even above the cap, and at/above cap use the configured color.
 The contextual labels are optional for compact custom UIs: 177–181 choose
-FT or ATK depending on class, 182–186 choose ATK or DS. Individual label
-IDs retain their previous semantics. No UI, texture, or layout is shipped
-in this contribution.
+FT or ATK depending on class, 182–186 choose ATK or DS. The contextual totals follow the individual total labels. No UI, texture,
+or layout is shipped in this contribution.
 
-Regen and FT values are bonus amounts per tick, not whole-character
-regeneration rates. Displayed worn amounts can exceed the worn cap, while
-the effective total caps the worn contribution before adding AAs and buffs.
-For example, FT 19/15 gear + 3 AA + 45 buff gives total 63, not 67.
-For level 65 the reference worn HP regen cap is 35 and worn FT cap is 15.
-Non-mana users display -- for worn FT and total FT, and blank AA/buff
-mana regeneration labels. Positive values are not prefixed with a plus sign;
-negative values such as slows retain their minus sign.
+Regen and mana regeneration totals (158/159) now include base regeneration
+as well as worn, AA and buff contributions. Worn-only labels (150/153)
+retain their original meaning: raw worn amounts can exceed the worn cap,
+but only the capped amount contributes to the total. At level 65 the
+reference worn HP regen cap is 35 and worn FT cap is 15. For example, a
+level 65 caster with base 22, FT 19/15, AA 3 and buff 45 has estimated
+mana regeneration 85 per tick. Existing custom UIs using 158/159 will
+display the new totals without XML changes; EQTypes 187/188 optionally
+expose the base component for a separate column.
+
+Base HP regen uses level, persistent race (Iksar/Troll bonus), posture,
+food/water state and the high-level feigned Monk bonus. Base mana regen
+uses level, mana availability, posture and effective Meditate. Sitting or
+stationary, non-attacking mounted characters use the sitting calculation.
+Mount detection uses either a mount entity or an active Summon Horse
+spell effect, so hiding the mount model does not by itself remove the
+estimated regen benefit. Movement is sampled from horizontal velocity.
+
+Meditate uses the trained skill limited to the class/level cap, the
+strongest positive worn skill modifier, and the 252 effective hard cap.
+This provides a level-capped estimate for retained New Game+ skills;
+the legacy client does not expose a verified highest-level record here.
+Bards do not gain a meditation component. Non-mana users have no mana
+regen total: their direct FT total/worn labels show --, mana AA/buff
+labels are blank and the base label (188) shows -. Positive values are
+not prefixed with a plus sign; negative values retain their minus sign.
 
 Haste uses the strongest relevant gear and buff haste contributions and
 the level-based normal and overhaste caps; slows can override normal haste.
@@ -99,7 +118,8 @@ to the cap-color test.
 
 The bonus snapshot is read on demand when these EQTypes are queried and
 reused for up to 250 ms for the same character. /labels bonuses reports an
-immediate diagnostic snapshot with the underlying worn, buff and AA values.
+immediate diagnostic snapshot with base, worn, buff and AA values,
+Meditate skill/cap/modifier and effective regen posture/mount detection.
 
 ## Reference data and limitations
 
@@ -110,15 +130,18 @@ Clarity (224, legacy 22) use the larger reported alias rank, never both
 ranks added together. Natural Healing (29) and Body and Mind (119) are also
 accounted for. Native stat labels are not changed numerically.
 
-Bonus HP regeneration does not include natural/racial regeneration,
-posture or other server-side effects. FT excludes natural mana regeneration
-and meditation. Haste excludes quiver/GM haste, hidden effects, and
+HP and mana regen are previews, not measurements of actual server ticks.
+The server can sample posture or movement at a different time than the
+client; hidden state, New Game+ rules and server-specific overrides may
+produce differences. Haste excludes quiver/GM haste, hidden effects, and
 server-specific overrides. The estimates may differ if an effect is not
 transmitted to the legacy client or the server uses other rules.
 
 Reference server code: https://github.com/SecretsOTheP/EQMacEmu (spell and
-AA bonus calculations, stat and haste caps); AA IDs checked against a
-Quarm database snapshot from October 25, 2026. Server-specific data may
+AA bonus calculations, stat and haste caps, Client::LevelRegen,
+Client::CalcHPRegen, Client::CalcManaRegen and Client::GetSkill);
+AA IDs and Meditate class/level caps checked against a Quarm database
+snapshot from October 25, 2026. Server-specific data may
 change. The feature does not query the server for hidden values.
 
 ## Tests
@@ -134,3 +157,9 @@ In-game checks: compare capped and uncapped stats; change color and toggle
 native-label highlighting; compare /labels statcaps with trained ranks;
 equip/unequip worn effects; add/remove buffs and slows; check non-mana
 classes and zone/relog. Test with a custom UI using the additional labels.
+
+For regeneration, compare standing versus sitting, mounted idle versus
+moving (including a hidden horse), natural versus racial HP regen, and
+mana versus non-mana classes. Check low-level retained Meditate skill
+after New Game+ and worn Meditate modifiers. Compare the diagnostic
+estimates with actual server ticks when confirming mechanics.

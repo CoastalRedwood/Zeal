@@ -889,8 +889,8 @@ ___
   - `155` Mana regeneration from buffs
   - `156` Effective normal haste / cap
   - `157` Effective overhaste
-  - `158` Effective bonus HP regeneration total
-  - `159` Effective bonus mana regeneration total
+  - `158` Effective HP regeneration total (including base)
+  - `159` Effective mana regeneration total (including base)
   - `160` Effective total haste, including overhaste
   - `161` Raw worn haste
   - `162` Eligible buff haste before the combined normal-haste cap
@@ -898,6 +898,8 @@ ___
   - `163–168` Bonus ATK and estimated damage shield
   - `169–176` Raw worn Mod2 stats / reference caps
   - `177–186` Class-aware bonus stat labels
+  - `187` Base HP regeneration per tick
+  - `188` Base mana regeneration per tick (non-mana users: -)
 
   See [stat label documentation](docs/stat-labels.md) for formats, caps and limitations.
 

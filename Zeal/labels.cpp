@@ -36,9 +36,11 @@ struct BonusSnapshot {
   Bonus::Attack atk;
   Bonus::DamageShield ds;
   Zeal::Game::Mod2Totals mod2;
-  int level = 0, hp_aa = 0, ft_aa = 0;
+  int level = 0, hp_base = 0, hp_aa = 0, ft_aa = 0, mana_base = 0;
+  int med_trained = 0, med_mod = 0, med_effective = 0, med_level_cap = 0;
+  bool mount_entity = false, mount_buff = false, regen_sitting = false;
   int innate = 0, natural = 0, mental = 0, body = 0;
-  bool mana_user = false, valid = false;
+  bool mana_user = false, has_mana = false, valid = false;
 };
 
 void add_bonus_spell(Bonus::Effects &effects, Zeal::GameStructures::GAMECHARINFO *chr,
@@ -64,14 +66,30 @@ BonusSnapshot read_bonuses() {
   int count = chr->GetMaxBuffs();
   if (count < 1 || count > 30) return out;
   using namespace Zeal::GameEnums;
+  // A hidden horse model can remove the mount entity without removing
+  // the active horse buff or the server's stationary mount regen.
+  const auto *self = Zeal::Game::get_self();
+  const auto *mount = self && self->ActorInfo ? self->ActorInfo->Mount : nullptr;
+  out.mount_entity = mount != nullptr;
+  const auto *movement = mount ? mount : self;
+  // Server mounted regeneration checks horizontal movement at the regen tick.
+  // Client samples velocity for the preview; vertical drift alone is not movement.
+  const bool moving = !movement ||
+      Bonus::horizontal_movement(movement->MovementSpeedX, movement->MovementSpeedY);
+  const auto stance = self ? self->StandingState : chr->StandingState;
   out.mana_user = chr->Class >= ClassTypes::Warrior && chr->Class <= ClassTypes::Beastlord &&
                   chr->Class != ClassTypes::Warrior && chr->Class != ClassTypes::Monk &&
                   chr->Class != ClassTypes::Rogue;
+  out.has_mana = out.mana_user && chr->max_mana() > 0;
+  out.med_trained = chr->Skills[SkillMeditate];
   out.mod2 = Zeal::Game::get_mod2_totals();
   for (int i = 0; i < GAME_NUM_INVENTORY_SLOTS; ++i) {
     if (i == EquipSlot::Ammo) continue;
     const auto *item = chr->InventoryItem[i];
     if (!item || item->Type != 0 || item->Common.RequiredLevel > out.level) continue;
+    // Quarm sends SkillModType/Value directly in its Mac item packet.
+    if (item->Common.SkillModType == SkillMeditate)
+      out.med_mod = Bonus::select_skill_mod(out.med_mod, item->Common.SkillModValue);
     // The server duplicates the exposed worn effect in both item fields.
     // Never count both copies; clickies/procs aren't passive worn effects.
     int id = 0, level = 0;
@@ -88,8 +106,24 @@ BonusSnapshot read_bonuses() {
   for (int slot = 0; slot < count; ++slot) {
     auto *buff = chr->GetBuff(static_cast<WORD>(slot));
     if (!buff || !buff->BuffType || buff->SpellId < 1 || buff->SpellId >= GAME_NUM_SPELLS) continue;
-    add_bonus_spell(out.buffs, chr, mgr->Spells[buff->SpellId], buff->CasterLevel, buff);
+    auto *spell = mgr->Spells[buff->SpellId];
+    if (spell) {
+      for (int effect = 0; effect < 12; ++effect)
+        if (spell->Attrib[effect] == Bonus::kSummonHorseEffect) out.mount_buff = true;
+    }
+    add_bonus_spell(out.buffs, chr, spell, buff->CasterLevel, buff);
   }
+  out.regen_sitting = Bonus::sitting_for_regen(stance == Zeal::GameEnums::Stance::Sitting,
+      Bonus::mounted_for_regen(out.mount_entity, out.mount_buff),
+      Zeal::Game::is_autoattacking(), moving);
+  out.hp_base = Bonus::base_hp_regen(out.level, out.regen_sitting,
+      chr->Class == ClassTypes::Monk && stance == Zeal::GameEnums::Stance::Feigned,
+      chr->Hunger == 0 || chr->Thirst == 0,
+      chr->Race == RaceTypes::Iksar || chr->Race == RaceTypes::Troll);
+  out.med_level_cap = Bonus::meditate_level_cap(chr->Class, out.level);
+  out.med_effective = Bonus::effective_meditate_at_level(out.med_trained, out.med_mod, chr->Class, out.level);
+  out.mana_base = Bonus::base_mana_regen(out.level, out.has_mana, out.regen_sitting,
+      chr->Class == ClassTypes::Bard, chr->Hunger == 0 || chr->Thirst == 0, out.med_effective);
   out.innate = Bonus::alias_rank(chr->GetAbility(Bonus::kInnateRegenMacId), chr->GetAbility(Bonus::kLegacyInnateRegenMacId));
   out.natural = chr->GetAbility(Bonus::kNaturalHealingMacId);
   out.mental = Bonus::alias_rank(chr->GetAbility(Bonus::kMentalClarityMacId), chr->GetAbility(Bonus::kLegacyMentalClarityMacId));
@@ -122,7 +156,7 @@ const BonusSnapshot &cached_bonuses() {
 }
 
 bool bonus_label(int type, Zeal::GameUI::CXSTR *str, bool *override_color, ULONG *color) {
-  if (type < 150 || type > 186) return false;
+  if (type < 150 || type > 188) return false;
   if (!str || !override_color || !color) return false;
   const auto &s = cached_bonuses();
   if (!s.valid) { default_empty(str, override_color, color); return true; }
@@ -154,6 +188,12 @@ bool bonus_label(int type, Zeal::GameUI::CXSTR *str, bool *override_color, ULONG
     Zeal::Game::CXStr_PrintString(str, "%s", name);
     return true;
   }
+  // Base mana label belongs only to the mana-user FT row. The same XML row
+  // shows ATK on non-mana classes, so do not insert a mana number there.
+  if (type == 188 && !s.mana_user) {
+    Zeal::Game::CXStr_PrintString(str, "-");
+    return true;
+  }
   type = Bonus::contextual_type(type, s.mana_user);
   switch (type) {
     case 0: extra(0); break;  // Inapplicable AA column in a class-aware group.
@@ -165,8 +205,10 @@ bool bonus_label(int type, Zeal::GameUI::CXSTR *str, bool *override_color, ULONG
     case 155: extra(s.buffs.mana); break;
     case 156: capped(h.normal, Bonus::haste_cap(s.level), true); break;
     case 157: extra(h.over, true); break;
-    case 158: total(Bonus::effective_total(s.worn.hp, Bonus::regen_cap(s.level), s.hp_aa, s.buffs.hp)); break;
-    case 159: total(Bonus::effective_total(s.worn.mana, Bonus::kFtCap, s.ft_aa, s.buffs.mana)); break;
+    case 187: extra(s.hp_base); break;
+    case 188: extra(s.mana_base); break;
+    case 158: total(Bonus::hp_regen_total(s.hp_base, s.worn.hp, s.level, s.hp_aa, s.buffs.hp)); break;
+    case 159: total(Bonus::mana_regen_total(s.has_mana, s.mana_base, s.worn.mana, s.ft_aa, s.buffs.mana)); break;
     case 160:
       total(h.normal + h.over, true);
       if (Bonus::normal_haste_capped(s.level, h)) *color = cap_rgb;
@@ -645,8 +687,16 @@ Labels::Labels(ZealService *zeal) {
       const auto s = read_bonuses();
       if (!s.valid) { Zeal::Game::print_chat("Bonus stats: enter the world first."); return true; }
       const auto h = Bonus::haste(s.level, s.worn, s.buffs);
-      Zeal::Game::print_chat("Regen: total %d; worn %d/%d, AA +%d, buffs +%d", Bonus::effective_total(s.worn.hp, Bonus::regen_cap(s.level), s.hp_aa, s.buffs.hp), s.worn.hp, Bonus::regen_cap(s.level), s.hp_aa, s.buffs.hp);
-      Zeal::Game::print_chat("FT: total %d; worn %d/%d, AA +%d, buffs %+d (mana user %s)", s.mana_user ? Bonus::effective_total(s.worn.mana, Bonus::kFtCap, s.ft_aa, s.buffs.mana) : 0, s.worn.mana, s.mana_user ? Bonus::kFtCap : 0, s.ft_aa, s.buffs.mana, s.mana_user ? "yes" : "no");
+      Zeal::Game::print_chat("Regen: total %d; base %d, worn %d/%d, AA +%d, buffs +%d", Bonus::hp_regen_total(s.hp_base, s.worn.hp, s.level, s.hp_aa, s.buffs.hp), s.hp_base, s.worn.hp, Bonus::regen_cap(s.level), s.hp_aa, s.buffs.hp);
+      Zeal::Game::print_chat("FT: mana regen total %d; base %d, worn %d/%d, AA +%d, buffs %+d (mana user %s)",
+          Bonus::mana_regen_total(s.has_mana, s.mana_base, s.worn.mana, s.ft_aa, s.buffs.mana),
+          s.mana_base, s.worn.mana, s.mana_user ? Bonus::kFtCap : 0, s.ft_aa, s.buffs.mana, s.mana_user ? "yes" : "no");
+      if (s.mana_user)
+        Zeal::Game::print_chat("Meditate: trained %d, level cap %d, worn modifier %+d%%, effective %d (hard cap 252)",
+            s.med_trained <= 252 ? s.med_trained : 0, s.med_level_cap, s.med_mod, s.med_effective);
+      Zeal::Game::print_chat("Regen posture: %s; mount entity %s, mount buff %s",
+          s.regen_sitting ? "sitting/mounted idle" : "standing/moving",
+          s.mount_entity ? "yes" : "no", s.mount_buff ? "yes" : "no");
       Zeal::Game::print_chat("Haste: worn %d%%, buff v1 %d%%, v2 %d%%, v3 %d%%; effective %d/%d%% %+d%%",
           s.worn.haste1, s.buffs.haste1, s.buffs.haste2, s.buffs.haste3, h.normal, Bonus::haste_cap(s.level), h.over);
       Zeal::Game::print_chat("Bonus ATK: total %d; worn %d/%d, spell %+d (raw offense, not displayed ATK)",
