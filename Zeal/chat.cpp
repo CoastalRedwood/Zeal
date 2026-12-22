@@ -21,6 +21,7 @@
 #include "hook_wrapper.h"
 #include "labels.h"
 #include "memory.h"
+#include "nameplate.h"
 #include "string_util.h"
 #include "zeal.h"
 
@@ -1040,6 +1041,31 @@ void Chat::handle_incoming_rsay(const char *msg) {
 }
 
 bool Chat::handle_incoming_chat(const char *msg, int color_index) {
+  using namespace Zeal::ChatProtocol;
+  // Limit processing to numbered chat channels and exact reserved payloads,
+  // so ordinary chat does not incur a channel lookup or any allocation.
+  const bool numbered = (color_index >= USERCOLOR_CHAT_1 && color_index <= USERCOLOR_CHAT_10) ||
+                        (color_index >= USERCOLOR_ECHO_CHAT_1 && color_index <= USERCOLOR_ECHO_CHAT_10);
+  if (msg && numbered) {
+    const auto message = parse(msg);
+    if (message.reserved && Zeal::Game::is_in_game()) {
+      const auto* tags = ZealService::get_instance()->nameplate.get();
+      const auto channel = tags ? tags->setting_tag_channel.get() : std::string{};
+      if (is_tag_channel(channel)) {
+        // Resolve the current slot, never a cached slot that could have been
+        // reassigned after leaving or joining a channel.
+        const auto slot = Zeal::Game::get_channel_number(channel.c_str());
+        const auto kind = channel_kind(slot, color_index, USERCOLOR_CHAT_1, USERCOLOR_ECHO_CHAT_1);
+        if (kind != ChannelKind::Other) {
+          if (dispatch(message, kind))
+            for (const auto& callback : zeal_message_callbacks) callback(message);
+          // Reserved traffic is owned by this layer, not a legacy tag handler.
+          return suppress(message, kind, tags->setting_tag_suppress.get());
+        }
+      }
+    }
+  }
+
   for (const auto &callback : chat_callbacks) {
     if (callback(msg, color_index)) return true;
   }
