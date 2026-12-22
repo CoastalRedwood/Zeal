@@ -133,6 +133,8 @@
     <ClInclude Include="hook_wrapper.h" />
     <ClInclude Include="io_ini.h" />
     <ClInclude Include="labels.h" />
+    <ClInclude Include="stat_caps.h" />
+    <ClInclude Include="bonus_stats.h" />
     <ClInclude Include="looting.h" />
     <ClInclude Include="callbacks.h" />
     <ClInclude Include="memory.h" />

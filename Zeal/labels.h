@@ -2,6 +2,7 @@
 #include <string>
 
 #include "zeal_settings.h"
+#include "stat_caps.h"
 
 class Labels {
  public:
@@ -16,6 +17,8 @@ class Labels {
 
   ZealSetting<bool> setting_show_target_spawn_id = {false, "Labels", "ShowTargetSpawnId"};
   ZealSetting<bool> setting_show_target_distance = {false, "Labels", "ShowTargetDistance"};
+  ZealSetting<bool> setting_show_stat_caps = {false, "Labels", "ShowStatCaps"};
+  ZealSetting<int> setting_stat_cap_color = {Zeal::StatCaps::kDefaultRgb, "Labels", "StatCapColor"};
 
  private:
 };
