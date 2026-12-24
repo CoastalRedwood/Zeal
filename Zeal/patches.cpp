@@ -55,6 +55,20 @@ static int32_t __fastcall CanIBreathe(Zeal::GameStructures::GAMECHARINFO *self_c
   return ZealService::get_instance()->hooks->hook_map["CanIBreathe"]->original(CanIBreathe)(self_char_info, unusedEDX);
 }
 
+// Quarm applies food/drink stats server-side (EQMacEmu Client::CalcEdibleBonuses), but the
+// client's max mana calculation doesn't know about them. Add the edible mana bonus here so the
+// client UI and Zeal agree with the server.
+static short __fastcall GetMaxMana(Zeal::GameStructures::GAMECHARINFO *self_char_info, uint32_t unusedEDX) {
+  short base = ZealService::get_instance()->hooks->hook_map["GetMaxMana"]->original(GetMaxMana)(self_char_info,
+                                                                                               unusedEDX);
+  // Only the local player's inventory is known, and non-casters / hybrids < 9 stay at 0.
+  if (base <= 0 || !self_char_info || self_char_info != Zeal::Game::get_char_info()) return base;
+
+  int total = base + self_char_info->edible_mana_bonus();
+  if (total > 32767) total = 32767;  // Same cap as the server.
+  return static_cast<short>(total);
+}
+
 void Patches::SetBrownSkeletons() {
   if (BrownSkeletons.get()) {
     mem::write<BYTE>(0x49f297, 0xEB);
@@ -119,4 +133,5 @@ Patches::Patches() {
 
   ZealService::get_instance()->hooks->Add("ProcessDeath", 0x00528E16, ProcessDeath, hook_type_detour);
   ZealService::get_instance()->hooks->Add("CanIBreathe", 0x004C0DAB, CanIBreathe, hook_type_detour);
+  ZealService::get_instance()->hooks->Add("GetMaxMana", 0x4B9483, GetMaxMana, hook_type_detour);
 }
