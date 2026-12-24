@@ -53,8 +53,8 @@ class Chat {
     chat_callbacks.push_back(callback);
   }
 
-  // Dedicated machine-message callbacks for the reserved ZT: tag-channel envelope.
-  // Payload and sender views must not be retained. Each feature validates its own
+  // Dedicated machine-message callbacks for the reserved ZT: raid/tag-channel envelope.
+  // Message::transport identifies the source; payload/sender views must not be retained. Each feature validates its own
   // protocol/version and sender authority; no callback is invoked for local echoes.
   void add_zeal_message_callback(std::function<void(const Zeal::ChatProtocol::Message &)> callback) {
     zeal_message_callbacks.push_back(callback);
@@ -66,7 +66,7 @@ class Chat {
 
   void handle_incoming_gsay(const char *msg);
 
-  void handle_incoming_rsay(const char *msg);
+  bool handle_incoming_rsay(const char *msg, const char *sender);
 
   bool handle_incoming_chat(const char *msg, int color_index);
 

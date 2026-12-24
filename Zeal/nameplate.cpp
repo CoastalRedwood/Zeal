@@ -1607,12 +1607,17 @@ static std::string prettyprint_tag_message(const std::string &msg) {
 bool NamePlate::handle_zeal_spam_filter(short &channel, std::string &msg) {
   if (msg.empty() || !setting_tag_filter.get()) return false;
 
-  // Generic protocol messages use the same Zeal Spam destination, without
-  // parsing them as nameplate tags. Resolve the active slot so a channel
-  // change cannot cause an unrelated numbered channel to be filtered.
+  // Reserved raid/tag-channel messages use the same Zeal Spam destination
+  // without parsing them as nameplate tags. Raid chat needs no Zt channel.
+  // Resolve the numbered slot dynamically to avoid filtering unrelated chat.
   using namespace Zeal::ChatProtocol;
   const bool numbered = (channel >= USERCOLOR_CHAT_1 && channel <= USERCOLOR_CHAT_10) ||
                         (channel >= USERCOLOR_ECHO_CHAT_1 && channel <= USERCOLOR_ECHO_CHAT_10);
+  if (channel == USERCOLOR_RAID_SAY && is_reserved_display(msg)) {
+    if (setting_tag_suppress.get()) msg.clear();
+    channel = CHANNEL_ZEAL_SPAM;
+    return true;
+  }
   if (numbered && is_reserved_display(msg)) {
     const auto name = setting_tag_channel.get();
     if (is_tag_channel(name)) {

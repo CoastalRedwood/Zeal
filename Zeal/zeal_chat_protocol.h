@@ -27,10 +27,13 @@ constexpr ChannelKind channel_kind(int slot, int color, int incoming_base, int e
   return ChannelKind::Other;
 }
 
+enum class Transport { None, TagChannel, RaidChat };
+
 struct Message {
   bool reserved = false;
   std::string_view sender;
   std::string_view payload;
+  Transport transport = Transport::None;
 };
 
 // The raw chat hook receives e.g. "Alice tells ZtExample:1, 'ZT: FEATURE 1 ...'".
@@ -46,12 +49,39 @@ constexpr Message parse(std::string_view line) {
   if (!has_prefix(body)) return {};
   body.remove_prefix(kPrefix.size());
   while (!body.empty() && body.front() == ' ') body.remove_prefix(1);
-  return {true, line.substr(0, space), body};
+  return {true, line.substr(0, space), body, Transport::TagChannel};
+}
+
+// Raid packets carry the actual sender and unformatted message separately.
+constexpr Message parse_raid(std::string_view sender, std::string_view body) {
+  if (!has_prefix(body)) return {};
+  body.remove_prefix(kPrefix.size());
+  while (!body.empty() && body.front() == ' ') body.remove_prefix(1);
+  return {true, sender, body, Transport::RaidChat};
+}
+
+constexpr char ascii_lower(char c) {
+  return c >= 'A' && c <= 'Z' ? static_cast<char>(c + ('a' - 'A')) : c;
+}
+constexpr bool same_sender(std::string_view a, std::string_view b) {
+  if (a.size() != b.size()) return false;
+  for (size_t i = 0; i < a.size(); ++i)
+    if (ascii_lower(a[i]) != ascii_lower(b[i])) return false;
+  return true;
+}
+
+// Fail closed for missing sender/self identity; never dispatch our own echo.
+constexpr bool dispatch_raid(const Message& message, std::string_view self) {
+  return message.reserved && message.transport == Transport::RaidChat &&
+         !message.payload.empty() && !message.sender.empty() && !self.empty() &&
+         !same_sender(message.sender, "You") && !same_sender(message.sender, self);
 }
 
 // Only dispatch remote messages; never re-apply our own channel echoes.
 constexpr bool dispatch(const Message& message, ChannelKind kind) {
-  return message.reserved && !message.payload.empty() && kind == ChannelKind::Incoming;
+  return message.reserved && message.transport == Transport::TagChannel &&
+         !message.payload.empty() && kind == ChannelKind::Incoming &&
+         !same_sender(message.sender, "You");
 }
 
 constexpr bool suppress(const Message& message, ChannelKind kind, bool tag_suppress) {
