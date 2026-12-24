@@ -781,6 +781,14 @@ Manual editing of the ini file is required to copy from old section to the new s
     that will trigger other clients to autojoin `<name>`.  `<name>` must start with `ZT`.
   - `/tag join <name>` joins the chat channel for broadcasting and receiving tags
     - If `<name>` is omitted, it joins the last chat channel previously used
+- Raid chat and the configured Zeal tag channel reserve the case-insensitive
+  `ZT:` prefix for versioned machine messages, including unknown protocols and echoes.
+  No target or nameplate tag is required. Existing `/tag filter on` routes them to
+  Zeal Spam and `/tag suppress on` hides them. No additional commands or settings
+  are needed. Using raid chat for raid-scoped traffic avoids adding messages to
+  numbered chat channels and reduces pressure on their anti-spam limits.
+  Features should still coalesce and rate-limit messages on both transports.
+  - See [Zeal developer message protocol](docs/zeal-chat-protocol.md).
 - Broadcast messages can be filtered by setting `/tag filter on`
   - This routes received messages to the `Zeal Spam` chat filter channel
   - Allows the use of `/tag suppress on` to completely squelch the broadcasts

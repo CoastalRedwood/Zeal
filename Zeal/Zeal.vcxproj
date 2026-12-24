@@ -120,6 +120,7 @@
     <ClInclude Include="buff_timers.h" />
     <ClInclude Include="camera_math.h" />
     <ClInclude Include="chat.h" />
+    <ClInclude Include="zeal_chat_protocol.h" />
     <ClInclude Include="commands.h" />
     <ClInclude Include="cycle_target.h" />
     <ClInclude Include="game_addresses.h" />

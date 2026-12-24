@@ -20,6 +20,7 @@
 #include "target_ring.h"
 #include "tick.h"
 #include "zeal.h"
+#include "zeal_chat_protocol.h"
 
 // Test cases:
 // - Command line toggling of options and triggered options menu updates
@@ -1340,6 +1341,10 @@ static void RemoveTagTextField(const std::string &field_text, std::string &tag_t
 // Parses "raw" (w/out any channel prefix like "Bob tells the raid, '") tag message to
 // confirm it is in a valid format and if apply is true updates the nameplate info map.
 bool NamePlate::handle_tag_message(const char *message, bool apply, bool allow_missing_spawn) {
+  // Reserved machine messages are handled centrally by Chat, not by nameplates.
+  // Keep "ZT:" distinct from the legacy abbreviated "ZT |" tag format.
+  if (message && Zeal::ChatProtocol::has_prefix(message)) return false;
+
   if (!setting_tag_enable.get() || !setting_zeal_fonts.get()) return true;  // Quickly bail out.
 
   static const int header_length = strlen(kZealTagHeader);
@@ -1601,6 +1606,32 @@ static std::string prettyprint_tag_message(const std::string &msg) {
 
 bool NamePlate::handle_zeal_spam_filter(short &channel, std::string &msg) {
   if (msg.empty() || !setting_tag_filter.get()) return false;
+
+  // Reserved raid/tag-channel messages use the same Zeal Spam destination
+  // without parsing them as nameplate tags. Raid chat needs no Zt channel.
+  // Resolve the numbered slot dynamically to avoid filtering unrelated chat.
+  using namespace Zeal::ChatProtocol;
+  const bool numbered = (channel >= USERCOLOR_CHAT_1 && channel <= USERCOLOR_CHAT_10) ||
+                        (channel >= USERCOLOR_ECHO_CHAT_1 && channel <= USERCOLOR_ECHO_CHAT_10);
+  if (channel == USERCOLOR_RAID_SAY && is_reserved_display(msg)) {
+    if (setting_tag_suppress.get()) msg.clear();
+    channel = CHANNEL_ZEAL_SPAM;
+    return true;
+  }
+  if (numbered && is_reserved_display(msg)) {
+    const auto name = setting_tag_channel.get();
+    if (is_tag_channel(name)) {
+      const auto slot = Zeal::Game::get_channel_number(name.c_str());
+      const auto kind = channel_kind(slot, channel, USERCOLOR_CHAT_1, USERCOLOR_ECHO_CHAT_1);
+      if (route_to_spam(true, kind, setting_tag_filter.get())) {
+        if (setting_tag_suppress.get()) msg.clear();
+        channel = CHANNEL_ZEAL_SPAM;
+        return true;
+      }
+    }
+    // Never fall through into legacy nameplate parsing for a reserved body.
+    return false;
+  }
 
   // First do a quick channel check to bail out early.
   static constexpr int kGroupTextChannel = 2;  // For chan_num in ChannelMessage_Struct.
