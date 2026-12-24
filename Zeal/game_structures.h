@@ -976,6 +976,26 @@ struct GAMECHARINFO  // common/patches/mac_structs.h::PlayerProfile_Struct
 
   short max_mana() { return reinterpret_cast<short(__thiscall *)(GAMECHARINFO *)>(0x4B9483)(this); }
 
+  short edible_mana_bonus() {
+    const GAMEITEMINFO *food = nullptr, *drink = nullptr;
+    auto check = [&](const GAMEITEMINFO *item) {
+      if (!item || item->Type != 0) return;
+      if (item->Common.Skill == 14 && !food) food = item;
+      else if (item->Common.Skill == 15 && !drink) drink = item;
+    };
+    for (int i = 0; i < GAME_NUM_INVENTORY_PACK_SLOTS && !(food && drink); ++i) {
+      const GAMEITEMINFO *slot = InventoryPackItem[i];
+      if (!slot) continue;
+      if (slot->Type == 1) {
+        for (int j = 0; j < slot->Container.Capacity && j < GAME_NUM_CONTAINER_SLOTS && !(food && drink); ++j)
+          check(slot->Container.Item[j]);
+      } else {
+        check(slot);
+      }
+    }
+    return (food ? food->Common.Mana : 0) + (drink ? drink->Common.Mana : 0);
+  }
+
   short mana() { return reinterpret_cast<short(__thiscall *)(GAMECHARINFO *)>(0x4b9450)(this); }
 
   short str() { return reinterpret_cast<short(__thiscall *)(GAMECHARINFO *)>(0x004bafcb)(this); }
